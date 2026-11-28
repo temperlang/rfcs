@@ -26,13 +26,15 @@ environments, provides for host-language customization, and might allow for subs
 
 ## Background
 
-Often, good testing means needing to be able to substitute these.  For
-example, having a clock that starts at a known time and advances when
-the test harness says so avoids having to work around differences in
-timestamps in diagnostics, or a deterministic PRNG seeded to a known
-value allows for repeatable tests, and might allow for fuzz/property
-based testing that dumps PRNG states allowing reproducing problems
-seen during PRNG-driven testing.
+### Taming intrinsically non-deterministic externalities during testing
+
+Often, good testing means needing to be able to substitute
+externalities.  For example, having a clock that starts at a known
+time and advances when the test harness says so avoids having to work
+around differences in timestamps in diagnostics, or a deterministic
+PRNG seeded to a known value allows for repeatable tests, and might
+allow for fuzz/property based testing that dumps PRNG states allowing
+reproducing problems seen during PRNG-driven testing.
 
 ```ts
 // Define an interface with an API that allows interacting with the externality.
@@ -56,6 +58,26 @@ test("...") {
   ...
 }
 ```
+
+### Global externalities anti-pattern
+
+Often `main` functions parse command-line arguments, and produce a configuration
+object that gets passed around as needed.
+
+Languages like Python and JavaScript which have no `main` function convention
+instead make `argv` available globally (e.g. `from sys import argv` in Python).
+This means that a maintainer for code that needs some configuration but which
+wasn't passed it has a way to write duplicate argv parsing code, but that reparsing,
+even if initially correct and taking defaults into account, is a maintenance hazard.
+
+Furthermore, global argv is a hazard.  Programs that accept secrets (passwords, API keys)
+on the command line often need to zero-out those secrets so they're not available to
+other processes via `/proc` but having a global (possibly a copy) of argv in memory
+defeats that.
+
+This proposal should allow some externalities to be exposed globally but is not meant
+to suggest that all should.  *argv* should not.  Some should be passed around as needed.
+
 
 ## Proposal
 
@@ -95,6 +117,16 @@ let x = linkToService<FooInterface>("//foo/FooInterface");
 because the interface is definted in the same module, we can leave the string argument off,
 and after QNames are assigned fill in the blank.  The fact that the call has an explicit
 type actual allows us to type linkToService whose signature is `<T>(String): T throws Bubble`.
+
+> [!IMPORTANT]
+>
+> Note that this is a dynamic linking mechanism but once linking happens
+> it's done.  This is important for efficiency.  Using a clock object to get
+> a timestamp should not involve re-resolving on every call.
+>
+> Running tests in a test harness might provide different default affordances,
+> but Temper code that seeks to override resolution in a scope does not
+> affect any previously performed resolutions outside that scope.
 
 ### Define some discoverable interfaces in std
 
