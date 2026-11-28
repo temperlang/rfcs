@@ -140,18 +140,18 @@ interface Clock forbids Clock {
 }
 ```
 
-A ProviderRegistry meta discoverable-interface might allow for Temper code to
+A DiscoveryService affordance might allow for Temper code to
 assist the host environment in providing implementations
 
 ```ts
-interface ProviderRegistry forbids ProviderRegsitry {
-  provide<T>(type: Type, impl: T): Void;
+class DiscoveryService {
+  public static provide<T>(type: Type, impl: T): Void;
 
   // Allows running test code with an alternate service.
   // Only affects linkToService calls that happen during the body, not
   // top-level imports.
   @reach(\Test)
-  runProviding<T>(type: Type, impl: T, body: () => Void throws Bubble): Void throws Bubble;
+  public static runProviding<T>(type: Type, impl: T, body: () => Void throws Bubble): Void throws Bubble;
 }
 ```
 
@@ -160,6 +160,10 @@ these calls to check that the type argument is compatible with the type paramete
 replace the type argument with the QName for that interface type.  Similar constraints
 to those on import apply for the type input.
 
+The DiscoveryService API might also allow a *provideForTest*
+mechanism, thought that might complicate reachability analysis, and
+having multiple implementations of, e.g. Clock, loaded might defeat
+important single-interface-implementation JIT optimizations.
 
 ### Changes to the interpreter
 
@@ -172,7 +176,7 @@ provider registry.
 
 The compiler should warn on likely-impossible `import`s.
 
-Based on *ProviderRegistry* calls, and the interpreter's map of
+Based on *DiscoveryService* calls, and the interpreter's map of
 default discoverable interface bindings, we should be able to tell
 which types are provided by the module and/dependencies.
 
@@ -186,6 +190,16 @@ TmpL should define a linking expression corresponding to the `linkToService` bui
 Java might want to use Java `Class` objects as keys.  Other backends might want to
 use the QName as strings.  Having TmpL provide both gives them options.
 
+### Non-goals
+
+It might seem like Temper's *Console* type could be provided via service discovery.
+For example, allowing test to introspect on console output.
+
+But the `console` name is currently a *Console* instance provided by the `getConsole`
+builtin which lets logging close over `__FILE__` and `__LINE__`.  That is a logging
+specific concern and not something that should be made generally available to
+service discovery.
+
 ## Compatibility
 
 Existing backends will need to recognize a new TmpL construct, a load
@@ -193,6 +207,17 @@ of a resource and will have both the interface type and the qname string availab
 
 They will probably need to create implementations of some externalities available
 in qname.
+
+Existing backends might benefit from connecting *DiscoveryService*.
+For example, Java has significant infrastructure around
+*java.util.ServiceLoader*, but most backends will need to flesh out
+their own thread-safe String (or type token) hash-map.  Backends that
+do not erase generic types or allow unsafe generic casts, might need
+to rewrite linking calls to include a casting mechanism, for example,
+a `linkToService<Foo>(...)`  call could translate to a call to a
+generic registry that also passes a lambda that performs an unsafe
+non-generic down-cast.  Having both the type and the string available
+in TmpL facilitates this.
 
 ## Testing and examples
 
@@ -242,9 +267,7 @@ let x = import(Undiscoverable) orelse do {
 ```
 
 User code should be able to define an interface that host environments could override
-and then provide a default implementation.  Perhaps a ProviderRegistry interface.
-It might also allow a provideForTest mechanism, thought that might complicate reachability
-analysis.
+and then provide a default implementation.
 
 ```ts
 export interface Printer forbids Printer {
@@ -257,7 +280,7 @@ class FallbackPrinter extends Printer {
   }
 }
 
-import(ProviderRegistry).register<Printer>(Printer, FallbackPrinter);
+DiscoveryService.register<Printer>(Printer, FallbackPrinter);
 ```
 
 
