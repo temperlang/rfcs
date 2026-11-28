@@ -1,0 +1,238 @@
+# Proposal: Externalities and sources of non-determinism
+
+Author(s): Tom P., Mike S.
+
+Last updated: 2026-11-28
+
+Status: Proposed
+
+Discussion at https://github.com/temperlang/temper/issues/674
+
+## Abstract
+
+Externalities are things made available by the programming language but which are not defined by the programming language.
+
+For example:
+
+- system time
+- strong operating-system-provided sources of randomness
+- environment variables
+- network and file-system access
+- the ability to spawn new processes
+
+This proposes a way of providing service discovery using non-generic, non-sealed `interface` types which are uniquely
+identifiable via their *qname* as a way to provide access to externalities which is readily met by host language
+environments, provides for host-language customization, and might allow for substitution during testing.
+
+## Background
+
+Often, good testing means needing to be able to substitute these.  For
+example, having a clock that starts at a known time and advances when
+the test harness says so avoids having to work around differences in
+timestamps in diagnostics, or a deterministic PRNG seeded to a known
+value allows for repeatable tests, and might allow for fuzz/property
+based testing that dumps PRNG states allowing reproducing problems
+seen during PRNG-driven testing.
+
+```ts
+// Define an interface with an API that allows interacting with the externality.
+// Clock has no parameters, so the QName "//foo-library/type Clock" uniquely
+// identifies it.
+export @imu interface Clock forbids Clock {
+  getTime(): Int64;
+}
+
+//// ELSEWHERE
+
+let { Clock } = import("foo-library");
+// Importing the interface "discovers" and returns an instance of Clock.
+let clock = import(Clock);
+
+console.log("${ clock.getTime() }");
+
+test("...") {
+  // Importing it in a test environment gives you a clock suitable for testing
+  let clock = import(Clock);
+  ...
+}
+```
+
+## Proposal
+
+Temper's `import` mechanism allows linking to resources defined outside
+the current library.  Normally that's via a module specifier string, but
+also accepting an interface type would allow service discovery via dynamic
+linking.
+
+### Changes to `import`
+
+Import syntax that is passed a type must check that the type is a
+valid `interface` type and that the `interface` definition expects no
+type arguments.  It is a static error if this condition does not hold
+because in that case, there is no unique string key that identifies
+the type that could be used in a backend-provided hash-map from QNames
+to implementations.
+
+### Changes to builtins
+
+It is a goal for calls to the `import` builtin to not live in the IR
+for long.  They bind early.
+
+Such imports rewrite to a call to a new builtin operation:
+
+```ts
+let x = import(FooInterface);
+
+// Assuming FooInterface is valid to import according to the above, that becomes
+
+
+let x = linkToService<FooInterface>("//foo/FooInterface");
+//                                  ^^^^^^^^^^^^^^^^^^^^ The QName for FooInterface
+```
+
+`linkToService` should not be available by name.  Calls to it only come from this
+`import` desugaring.  If we cannot determine a QName for `FooInterface` early, perhaps
+because the interface is definted in the same module, we can leave the string argument off,
+and after QNames are assigned fill in the blank.  The fact that the call has an explicit
+type actual allows us to type linkToService whose signature is `<T>(String): T throws Bubble`.
+
+### Define some discoverable interfaces in std
+
+```ts
+interface Random forbids Random {
+  TODO
+}
+
+interface Clock forbids Clock {
+  TODO
+}
+```
+
+A ProviderRegistry meta discoverable-interface might allow for Temper code to
+assist the host environment in providing implementations
+
+```ts
+interface ProviderRegistry forbids ProviderRegsitry {
+  provide<T>(type: Type, impl: T): Void;
+
+  // Allows running test code with an alternate service.
+  // Only affects linkToService calls that happen during the body, not
+  // top-level imports.
+  @reach(\Test)
+  runProviding<T>(type: Type, impl: T, body: () => Void throws Bubble): Void throws Bubble;
+}
+```
+
+Type inputs to calls cannot survive translation so we might need to special case
+these calls to check that the type argument is compatible with the type parameter and
+replace the type argument with the QName for that interface type.  Similar constraints
+to those on import apply for the type input.
+
+
+### Changes to the interpreter
+
+The interpreter should define default bindings for the std discoverable interfaces above.
+
+An interpreter session needs to have its own set of additions/overrides based on the
+provider registry.
+
+### Changes to error reporting
+
+The compiler should warn on likely-impossible `import`s.
+
+Based on *ProviderRegistry* calls, and the interpreter's map of
+default discoverable interface bindings, we should be able to tell
+which types are provided by the module and/dependencies.
+
+Any `import` outside of an `orelse` that tries to import one not
+in that group deserves a warning.
+
+### Changes to TmpL
+
+TmpL should define a linking expression corresponding to the `linkToService` builtin.
+
+Java might want to use Java `Class` objects as keys.  Other backends might want to
+use the QName as strings.  Having TmpL provide both gives them options.
+
+## Compatibility
+
+Existing backends will need to recognize a new TmpL construct, a load
+of a resource and will have both the interface type and the qname string available.
+
+They will probably need to create implementations of some externalities available
+in qname.
+
+## Testing and examples
+
+A functional test that simply tests that a clock can be fetched and used without panicking is fine.
+It doesn't need to deeply probe almost-monotonicity.
+
+```ts
+do {
+  let clock = import(Clock);
+  let time = clock.getTime();
+  // TODO: exact regex replace syntax
+  let message = rgx"\d+".replace("The time is ${time}-ish.", "1234");
+}
+
+` ` `logs
+The time is 1234-ish.
+` ` `
+```
+
+Similarly for other std provided importable externalities.
+
+Testing that a completely made up interface issues an error message when imported outside `orelse` would be good.
+
+```ts
+interface Undiscoverable {
+  f(): Int32;
+}
+
+let x = import(Undiscoverable);
+```
+
+Though it'd be nice to have a way to gracefully failover.
+
+```ts
+interface Undiscoverable {
+  f(): Int32;
+}
+
+let x = import(Undiscoverable) orelse do {
+  console.log("404: Not found");
+  null  // Could provide a fallback implementation here
+}
+
+` ` `logs
+404: Not found
+` ` `
+```
+
+User code should be able to define an interface that host environments could override
+and then provide a default implementation.  Perhaps a ProviderRegistry interface.
+It might also allow a provideForTest mechanism, thought that might complicate reachability
+analysis.
+
+```ts
+export interface Printer forbids Printer {
+  printOnRealPaper(text: String) Void throws Bubble;
+}
+
+class FallbackPrinter extends Printer {
+  public printOnRealPaper(text: String) Void throws Bubble {
+    bubble();
+  }
+}
+
+import(ProviderRegistry).register<Printer>(Printer, FallbackPrinter);
+```
+
+
+## Documentation
+
+TODO: Documentation for `import` should mention discovery
+
+TODO: Documentation for discoverable interfaces in std with runnable code
+samples that demonstrate how to import them and have an aside pointing to
+the discoverable imports section.
