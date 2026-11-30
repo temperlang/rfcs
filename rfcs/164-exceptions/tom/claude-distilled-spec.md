@@ -58,19 +58,20 @@ backend.
 
 - **S5. Handlers act on their declared types.** `x orelse y` gives `y`
   for any error `x` throws; `x catch (e) { … }` binds it, typed as the
-  join of what `x` may throw (errors of several libraries join to core's
-  `Error`, whose members are only `message` and `cause`). No handler
-  catches a panic or a host's own exception, ever. *Tests:* "an error
-  class, thrown, propagated, and handled", "a catch binding has its
-  operand's error type, the join of several"; the syntax cases "catch
-  without a binding is an error: orelse is that"; `host-exceptions`,
-  whose host exception passes a handler of one type, of several
-  libraries', of `ParseError` (Python's is a `ValueError`), and `orelse
-  panic()`, as a failed cast and `%` by zero do. *Not yet everywhere:*
-  a handler of a generic call whose error parameter is solved to
-  `Error` itself (callbacks of several libraries, "an error parameter
-  solved two ways is their join") catches any error on the exception
-  backends, and on JS and Lua a panic too (see Open).
+  join of what `x` may throw. Errors of several libraries join to the
+  set of their roots, an `Error` (whose members are only `message` and
+  `cause`) that no function may throw, never to `Error` itself, so every
+  handler checks specific roots, and none takes an `Error` of no known
+  type. No handler catches a panic or a host's own exception, ever.
+  *Tests:* "an error class, thrown, propagated, and handled", "a catch
+  binding has its operand's error type, the join of several", "an error
+  parameter solved two ways is their join", "a handler can't take Error
+  itself"; the syntax cases "catch without a binding is an error: orelse
+  is that"; `host-exceptions`, whose host exception passes a handler of
+  one type, of several libraries', of a generic call's callback errors
+  of several libraries (a panic too), of `ParseError` (Python's is a
+  `ValueError`), and `orelse panic()`, as a failed cast and `%` by zero
+  do.
 - **S6. No generic handlers yet.** A handler whose operand may throw an
   error parameter is a compile error, one bound by a library's own error
   type too. *Tests:* "a handler can't take an error parameter yet"
@@ -132,12 +133,15 @@ backend.
 - **Representation:** errors are a result type in tmpl
   (`TypeData::Result`), kept after two checkpoints against a hidden
   `Result` class.
+- **Joins keep their roots:** the frontend's and tmpl's types have a
+  join of several libraries' roots (`Join`), which a generic call's
+  error parameter is solved to; targets write it as `Error` where a
+  type goes, and handlers check each root.
 - **Exception backends** (Python, Java, JS, C#, Lua): errors are host
   exceptions under each root's class; core's `Error` is the host's own
   type (`Exception`, `RuntimeException`, `Error`, any Lua value), with
   native `message` and `cause`; no marker types. Handlers ask tmpl's one
-  helper what they catch (a type, each root, or any error, only for a
-  generic call's error parameter solved to `Error`) and write the
+  helper what they catch (a type, or each root) and write the
   host's form (`except (A, B)`, a multi-catch, a `when` filter,
   `instanceof`, `temper.catch`'s list). Error parameters are erased
   from host signatures. Python's core errors also extend
@@ -169,13 +173,6 @@ backend.
   [claude-generic-handlers.md](claude-generic-handlers.md).
 
 ## Open
-
-- **Handlers of `Error` itself,** from an error parameter solved to it
-  (callbacks of several libraries, as `ks.map { k => find(k) +
-  k.toInt32() } orelse []`): forbid the solution (simple, but common
-  code then needs its callback to handle what it throws), or have the
-  frontend keep the libraries' roots that joined, so tmpl's handler
-  checks them as `Roots`, and "any error" goes.
 
 - **Generic handlers,** through a reified "is this an `E`?" check
   ([RFC 670](../../670-type-associated-operators/tom/claude-error-checks.md)),

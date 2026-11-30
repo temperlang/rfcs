@@ -308,3 +308,33 @@ it.
   update core, std, and the libraries and make these errors right away.
   A warning period helps only for outside users. If there are any, one
   release of warnings with the quick fix is enough.
+
+## Evidence from #683
+
+Added 2026-11-30, after a review question on
+[temperlang/temper#683](https://github.com/temperlang/temper/pull/683):
+what's the root cause of Rust's trouble, and does it rule anything out?
+
+- **Root cause:** inside a generic Rust function, `T` may or may not be
+  an `Option`, and the code can't ask. Stable Rust has no
+  specialization, and no trait bound means "maybe an option". So
+  `x == null` or `x ?? y` on a bare `T` has no translation, and Rust
+  skips #683's `generic-null-checks` program (`isNull<T>(x: T)
+  { x == null }`, `orElse<T>(x: T, y: T): T { x ?? y }`), which passes
+  on the other backends.
+- **The nested case is the same, one level up:** in
+  `firstOrElse<T>(ls: List<T>, d: T): T { firstOrNull(ls) ?? d }` with
+  `T = String?` and `[null]`, the generic function sees `Some(None)`,
+  which isn't null there, so Rust gives `null` where the others give
+  `d`. #683 flattens options at call sites, which can't reach inside a
+  generic function.
+- **What it rules out:** any fix confined to backends or call sites,
+  including a dynamic check, since Rust can't make one inside generic
+  code. The fix has to be static: rules 1 and 2 (no null checks on an
+  agnostic `T`, no `T?`).
+- **A sharper reason for rule 1:** its "assuming erasure" undersells
+  it. Rust monomorphizes, so every instantiation knows its type, yet
+  generic code still can't branch on whether `T` is an option.
+- **When this RFC lands,** `generic-null-checks`' checks on bare `T`
+  become compile errors (error cases rather than runs), and #683's
+  call-site flattening can be removed.

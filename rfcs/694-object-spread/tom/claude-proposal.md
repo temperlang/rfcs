@@ -187,7 +187,14 @@ Worked out while building it, on the `object-spread` branch.
 ## Open issues
 
 - **Several spreads,** or spreads after properties.
-- **Building a different class** from a spread (`{ class: B, ...a }`).
+- **Building a different class** from a spread, by naming it
+  (`{ class: Point3, ...p2, z: 6.0 }`) or by target typing
+  (`let p: Point3 = { ...p2, z: 6.0 }`). Both are errors today, so
+  either can come later compatibly, within one boundary: **a different
+  class is built only when one is named or the target is a class.**
+  Classes can't be subclassed, so a spread value fits only its own class
+  or that class's interfaces; for an interface target (`let s: Shape =
+  { ...p2 }`), or none, the spread's own class stays, as today.
 - **Native host data shapes** for `@data`: records, dataclasses, and
   Python's `dataclasses.replace`.
 - **Lua:** fast construction for trivial constructors (t1126), which

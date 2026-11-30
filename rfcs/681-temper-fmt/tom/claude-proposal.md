@@ -231,8 +231,10 @@ let codes = [
   margins is indentation, never content: margins go under a `"""`
   that starts its line, else one step past the line; a `:`
   line opening a block indents the lines after it one more step until
-  the `:` line closing it; the `,`, `;` or `)` after it lines up with
-  what it ends. *Tests:* `fmt`, `rules`, `comments`.
+  the `:` line closing it; no space after a `:` margin; comments
+  between its lines line up with its margins; the `,`, `;`
+  or `)` after it lines up with what it ends. *Tests:* `fmt`, `rules`,
+  `comments`.
 - **S8. Comments move with the code; doc comments' framing is fmt's.**
   Comment text is never touched. A `//` comment indents like the code
   around it. A block comment over several lines moves as a unit, every
