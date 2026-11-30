@@ -29,8 +29,11 @@ Tests don't exist yet; each rule names the tests it would need.
   `Consumer<T, E>`, `Supplier<T, E>`, `EntryMapper<K, V, R, E>`, and
   `EntryConsumer<K, V, E>`. Core's and std's callback parameters use
   them; std adds domain names only where none fits (regex's `Replacer`).
-  Libraries use core's names or declare their own. *Tests:* core and
-  std declare no other function types.
+  Libraries use core's names or declare their own. `Void` results use
+  their own names (`Consumer`, `EntryConsumer`), not `Void` as a type
+  argument, as hosts split them (C# `Action`, Java `Consumer`).
+  *Tests:* core and std declare no other function types; `Void` as
+  `Mapper`'s result rejected.
 
 ### Typing
 
@@ -43,12 +46,13 @@ Tests don't exist yet; each rule names the tests it would need.
   fun interface wanted where it's written: an argument, a typed `let`,
   a return, a property. It must fit that interface's `apply` (parameter
   and result types, and errors no wider than its `E`). With no target
-  (`let f = fn (x: Int) { x + 1 }`) it's an error suggesting a type.
-  *Tests:* each target position; a misfit literal; the untargeted
+  (`let f = fn (x: Int) { x + 1 }`) it's an error suggesting a type,
+  scripts and tutorials included, as in Java and C#. *Tests:* each target position; a misfit literal; the untargeted
   error.
 - **F6. Converting is explicit.** `new Mapper(key)` makes a `Mapper` from
   any function value whose `apply` fits, as F5 would for a literal. It's
-  the only way between names, and visibly may allocate; a literal or
+  the only way between names (`new`, though `Mapper` is an interface,
+  since it makes a new value), and visibly may allocate; a literal or
   trailing block covers anything fancier. *Tests:*
   conversion between two same-shape names; one that doesn't fit; the
   result is a new value of the target type.
@@ -123,15 +127,22 @@ Tests don't exist yet; each rule names the tests it would need.
 
 ## Open
 
-- **Writing `E`:** default type arguments (a future RFC) could let
-  `Mapper<Int, Int>` mean `Never<Error>`; until then F5 makes writing it
-  rare, since literals are targeted.
-- **Conversion spelling:** `new Mapper(key)` is slightly odd for an
-  interface, but says it makes a new value.
-- **`Void` results:** `Consumer` separate from `Mapper` (as Java and C#
-  split them), or `Mapper<T, Void, E>` allowed.
-- **Marker supertypes** (like block lambdas' `extends GeneratorFn`, or a
-  future purity marker) could come later through the full interface
-  form or a decorator; F1's sugar keeps "only `AnyValue`".
-- **REPL and tutorials:** F5's untargeted-literal error costs scripts an
-  annotation.
+- **Literals whose target is a type parameter or `AnyValue`** are errors
+  under F5. Measure first: make that case a warning on a branch and run
+  the functional tests and libraries
+  ([study](claude-internal-fun-types.md)).
+- **References to `@overload` methods and to functions with default
+  parameters:** the target could pick the overload, and a function with
+  defaults fits only its full arity; both may simply stay errors.
+
+## Later
+
+- **Default type arguments** (their own RFC) could let `Mapper<Int, Int>`
+  mean `Never<Error>`; F5 already makes writing `E` rare.
+- **Markers** (say, purity) as checked properties, likely decorators on
+  the interface, not supertypes: C# delegates can't implement
+  interfaces, and Rust, C++, Python, JS, and Lua functions can't carry
+  one, so a fun interface can't be upcast to a marker in those hosts.
+  F1 keeps "only `AnyValue`". Core's `GeneratorFn` is already such a
+  flag in practice: `extends GeneratorFn` on a block lambda tells the
+  compiler to make a generator factory, and no value has that type.
