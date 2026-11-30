@@ -1,0 +1,137 @@
+# Fun types: distilled specification (Tom's preferences)
+
+By Claude Code (Claude Opus 5.5), 2026-11-30, for
+[#667](https://github.com/temperlang/temper/issues/667). Tom's position
+from the [fun types study](claude-fun-types-study.md#toms-recommendation-strictly-nominal-without-fnn),
+stated as numbered rules, with implementation notes kept apart. A draft
+for Mike to compare with his; nothing here is decided.
+
+Tests don't exist yet; each rule names the tests it would need.
+
+## Specification
+
+### Declaring
+
+- **F1. Function types are named.** A function type is a `@fun
+  interface`: one `apply` method, type parameters only on the interface,
+  no supertype but `AnyValue`, no properties or statics, and no `is` or
+  `as` on it. Bare `fn (A): R` types are removed from the language.
+  `@fun interface Name<T>(x: T): R;` is sugar for the full interface
+  form. *Tests:* each restriction rejected with its message; `fn (A): R`
+  in a type position rejected with a hint to name it.
+- **F2. Its signature is its contract.** Parameter names, docs, a
+  failure parameter (`throws E`, with `E` bounded by `Error`), and later
+  `forbids` clauses live on the interface, once, not on each use.
+  *Tests:* a failing `apply` without `throws` rejected; docs and
+  parameter names reach every backend.
+- **F3. Core has a few role names,** chosen by meaning: `Mapper<T, R, E>`,
+  `Predicate<T, E>`, `Comparator<T, E>`, `Accumulator<A, T, E>`,
+  `Consumer<T, E>`, `Supplier<T, E>`, `EntryMapper<K, V, R, E>`, and
+  `EntryConsumer<K, V, E>`. Core's and std's callback parameters use
+  them; std adds domain names only where none fits (regex's `Replacer`).
+  Libraries use core's names or declare their own. *Tests:* core and
+  std declare no other function types.
+
+### Typing
+
+- **F4. Strictly nominal.** A value of one fun interface is never
+  another, even with the same signature: a `KeySelector<T, K>` isn't a
+  `Mapper<T, K>`. *Tests:* passing one for the other is an error whose
+  message suggests F6's conversion.
+- **F5. Literals and references take their target's type.** A function
+  literal, or a reference to a declared function or method, becomes the
+  fun interface wanted where it's written: an argument, a typed `let`,
+  a return, a property. It must fit that interface's `apply` (parameter
+  and result types, and errors no wider than its `E`). With no target
+  (`let f = fn (x: Int) { x + 1 }`) it's an error suggesting a type.
+  *Tests:* each target position; a misfit literal; the untargeted
+  error.
+- **F6. Converting is explicit.** `new Mapper(key)` makes a `Mapper` from
+  any function value whose `apply` fits, as F5 would for a literal. It's
+  the only way between names, and visibly may allocate; a literal or
+  trailing block covers anything fancier. *Tests:*
+  conversion between two same-shape names; one that doesn't fit; the
+  result is a new value of the target type.
+- **F7. No variance.** Fun interfaces are invariant like every other
+  type; F5 and F6 already accept any function that fits, so
+  "a `Mapper<Animal, …>` where a `Mapper<Cat, …>` is wanted" is a
+  conversion, not a subtype. *Tests:* the subtype rejected, the
+  conversion accepted.
+- **F8. Errors are a type argument.** A callback that can't fail has
+  `E = Never<Error>`, written out where a type is spelled (an omitted
+  type argument binds to its bound, so `Mapper<Int, Int>` may fail with
+  any `Error`); a generic function passes its callback's `E` on
+  (`map<T, R, E>(f: Mapper<T, R, E>): List<R> throws E`), solved per
+  call as RFC 164's error parameters are, so a non-failing callback
+  makes a non-failing call without variance. *Tests:* `map` with a
+  failing and a non-failing literal; the join of two callbacks' errors.
+
+### Hosts
+
+- **F9. Names reach hosts.** In nominal hosts a fun interface is a named
+  type (a Java interface, a C# delegate, keeping parameter names); in
+  structural hosts it's an alias of the host's function type (Python,
+  JS JSDoc, Lua, Rust, C++), so host users pass plain functions. Core's
+  role names map to host standard types where the meaning matches (Java
+  `Function`, `Predicate`, `Comparator`, `Consumer`, `Supplier`; C#
+  `Func`, `Action`, `Predicate<T>`, `Comparison<T>`). *Tests:* each
+  backend's signature for a library interface and for each core name;
+  host code passing a plain function or lambda.
+- **F10. Names are API.** An interface's name and its parameter names
+  are part of a library's host API (C# named arguments, Java types) and
+  are recorded for compatibility checks. *Tests:* later, with
+  `temper.keep`.
+
+## Implementation notes
+
+- **Why nominal:** an implicit conversion between interfaces allocates
+  an adapter in Java and C#; an explicit one keeps the cost visible.
+  The study found two forwarding sites in all of core, std, and six
+  libraries, both into core, and both disappear with F3's names.
+- **Signatures stay internal:** the compiler keeps a structural
+  signature type for declared functions and methods (call checking,
+  overloads, generic solving), as Java's compiler has method types
+  without structural function types in the language. Only values'
+  types must be named; see
+  [claude-internal-fun-types.md](claude-internal-fun-types.md) for where
+  each is used.
+- **Conversion lowering:** nothing in JS, Python, Lua, Rust, or C++
+  (both names are the same host function); a method reference in Java
+  (`key::apply`), a method group in C# (`key.Invoke`, or
+  `new Func<…>(key)`). Backends may skip it where both
+  sides map to one host type and identity isn't observed.
+- **Java today** picks a `java.util.function` interface by shape and
+  synthesizes `StringStringStringProcedure`-style names otherwise; F9
+  replaces both with named interfaces or meaning-matched JDK types.
+  Generic fun interfaces already reach tmpl; no backend writes their
+  names yet.
+- **Unused declarations** (C++ and Lua emit an interface nobody uses)
+  go away.
+- **Migration:** 38 `fn` types in core, std, and the six libraries, 22
+  shapes; about 13 names cover them all (study appendix). Callers write
+  about 420 block lambdas, already target-typed, so few call sites
+  change.
+
+## Alternatives
+
+- **A generic `Fn0`–`Fn3` family** with named interfaces widening to it
+  (the study's first suggestion): no adapters for forwarding and a
+  natural type for untargeted literals, but two kinds of function type.
+  Not proposed.
+- **Structural only:** simplest, but leaves Java with names nobody
+  chose and metadata nowhere to live.
+
+## Open
+
+- **Writing `E`:** default type arguments (a future RFC) could let
+  `Mapper<Int, Int>` mean `Never<Error>`; until then F5 makes writing it
+  rare, since literals are targeted.
+- **Conversion spelling:** `new Mapper(key)` is slightly odd for an
+  interface, but says it makes a new value.
+- **`Void` results:** `Consumer` separate from `Mapper` (as Java and C#
+  split them), or `Mapper<T, Void, E>` allowed.
+- **Marker supertypes** (like block lambdas' `extends GeneratorFn`, or a
+  future purity marker) could come later through the full interface
+  form or a decorator; F1's sugar keeps "only `AnyValue`".
+- **REPL and tutorials:** F5's untargeted-literal error costs scripts an
+  annotation.
