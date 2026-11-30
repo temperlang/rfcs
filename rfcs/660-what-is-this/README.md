@@ -2,7 +2,7 @@
 
 Author(s): Mike S.
 
-Last updated: 2026-11-17
+Last updated: 2026-11-28
 
 Status: Draft
 
@@ -22,7 +22,39 @@ buildList {
 }
 ```
 
+The goal is to let people extend the language with structured approaches, Kotlin DSL style, by crafting interfaces whose block lambdas get a `this`.
+
+This proposal has three problems to solve:
+
+1. a syntax for qualified `this`, to say which of several `this` values is meant;
+1. a syntax for declaring a `this` parameter, in a functional interface type and in an explicit block lambda signature;
+1. how bare words in block lambdas resolve, when some of them may be members of a `this`.
+
 ## Background
+
+### Structured approaches
+
+In structured approaches, operations align with block scopes.
+Things happen on entry into a block and on exit from it, so there can be corresponding actions or checks at the beginning and end of a block, and the way an API is used reflects the structure of the program.
+
+- **Structured resource use and release.**
+  A `processFile` operation takes a block lambda.
+  Just before the block starts, the file is opened, and within the block, it's available.
+  Then, regardless of how control leaves the block, any cleanup on the file handle happens.
+- **Structured parsing.**
+  The block structure mirrors what you'd do in a handwritten recursive descent parser.
+  You consume some tokens, delegate parsing a prefix of the remaining input to another parser, and abandon a parsing context when you don't find the token you expected, failing over to another part of the grammar.
+  Intermediate parse states are cleaned up consistently, so what you end up with is guaranteed to reflect the grammar expressed in the code.
+- **Structured building** of tree structures, where the tree's structure mirrors, to some degree, the code's structure.
+
+Delegation works in each of these.
+
+Kotlin DSLs have proved remarkably effective in encouraging structured approaches, as long as someone thinks through the problem and puts the effort into crafting a good API.
+They depend very much on resolving members and operators against `this`.
+That's what we want to enable.
+Where structured approaches work, they're really good for code quality and software reliability, and it would be great if people could experiment, extending the language with structured approaches to the problems they face.
+
+### Bare words and `this`
 
 Bare words in program texts need to be resolved to references.  In the
 examples above, `test` is a bare word that eventually resolves to a
@@ -32,9 +64,24 @@ context whose type is `Test` from `std/testing`.  In the second
 example, `buildList` and `add` are bare words that need similar
 resolution.
 
+In a class or interface body, a bare word can be a reference to a member defined in that class or interface, or to a non-private member inherited from a supertype.
+In the same way, `assert` is a member of the test's `this`, so resolving names needs to know the type of `this`.
+Previously, we resolved all names before typing anything.
+
 In the old Kotlin-based Temper compiler, *DotHelper* allowed
 suspending judgement over the meaning of some operations until type
 information was available to disambiguate.
+
+### Block lambdas today
+
+Today, a block lambda can have a signature and say what inputs it takes, but it can't take a `this` parameter.
+
+Test blocks are the exception, which shows that we've already recognized this is useful.
+A test block runs in the context of a test object that provides assertions, available in the test's scope.
+The test object is stateful, which allows soft assertions by default.
+The structural guarantee is that however control exits the test block, the test macro's expansion checks the test object immediately after, propagating any soft assertions built up over the course of the test, so a test never spuriously passes, as long as the block actually exits.
+
+### Qualified `this` elsewhere
 
 OO programming languages in the C++ / Java / JavaScript tradition often
 use the pronoun `this` to refer to the current object.
@@ -63,42 +110,154 @@ benefit from being able to rewrite an implicit (bare name) use of a paricular
 
 ## Proposal
 
-A lambda type can specify a type for a `this` parameter which must be the
-first parameter, and must be marked as the `this` parameter explicitly.
+The design spaces for the two syntax problems are smaller, without many competing proposals, so they come first.
 
-TODO: explore the feasibility within Tempest of having the ready loop
-quickly export at least the functional interface types' this parameters
-for block lambdas early enough to help with bare name resolution.
-This shouldn't need a full typing pass; knowing that `this` is a `ListBuilder`
-of some unknown element type still allows realizing that `this` has an `add`
-parameter even though it might not let you enumerate the applicable extension
-methds.  So knowing which functional interface or some information about the
-arrow type is useful.
+### Qualified `this`
 
-TODO: allow for explicit `this` type declarations in lambda signatures.
-IDE refactorings should be allowed to expand minimal lambda signatures into
-explicit ones to aid in sound refactorings.  `{ x => ... }` might have an
-implicit this parameter but `{ (this: Foo, x) => ... }` explicates that.
+New syntax should be familiar to our target audience, if there are familiar analogs.
 
-TODO: decide on a qualified this syntax.  Evaluate based on familiarity
-to our likely user population.
+- **JavaScript doesn't solve this problem.**
+  Classes nest, and non-arrow functions nest, and each introduces a `this`, but JavaScript has never offered a way to say which one you mean.
+  If you want an outer `this` available, unmasked by an inner one, you assign it to a `const` in the outer scope and use that from the inner one.
+  That would probably work in Temper too.
+- **JVM languages and C#** show that it's good to have a syntax, at least so that IDEs can refactor automatically, that lets the programmer or the IDE say explicitly "we're depending on this specific `this`".
+- **Java** mainly needs it for nested classes, and has `TypeName.this`.
+- **Kotlin** has more kinds of `this` pronoun, since two main syntactic constructs introduce one: classes and lambdas with receivers.
+  It writes `this@label`, where the label can be a type name, from class nesting, or the label of a block lambda.
+  Kotlin uses the same labels to disambiguate `break` and `continue`, on arbitrary labeled blocks and loops, so it's a pretty flexible mechanism.
+
+I propose following Kotlin: `this` followed by an unambiguous qualifier, `this@Qualifier`.
+
+The qualifier names a type: the enclosing class or interface, or the declared `this` type of an enclosing block lambda.
+A general way for a block lambda to give itself a name would probably encourage recursive block lambdas, which is a can of worms we don't want to open.
+And if a function's name were the qualifier, `name.this` would be ambiguous with a member access.
+Kotlin's implicit lambda labels sidestep both: a lambda's label is the name of the function it's passed to, as in `this@buildList`, so a lambda gets a usable label without being able to name itself.
+That might be worth adopting too.
+
+I don't think we want to rethink our syntax for labeled `break` and `continue`, but going full Kotlin in this respect wouldn't be terrible.
+
+### `this` parameters
+
+Somewhere we declare parameters, we want to be able to say that the first parameter is a `this` parameter: don't expect it to be passed explicitly, since it's passed by implicit channels, but it's there, and it has a type.
+
+- In a **block lambda's** explicit signature, that says what type `this` has: `{ (this: Foo, x) => ... }`.
+- In a **functional interface type**, it lets us determine the type of `this`.
+  When a block lambda is passed where a functional interface type is expected, we know whether the lambda gets a `this`, and what type to use to find which members are visible as bare words in its body.
+
+The syntax: a parameter declaration is a `this` parameter if its name is the keyword `this`.
+
+- It may be preceded by decorations, and followed by a colon and a type.
+- It probably can't have a default expression.
+- `` nym`this` `` doesn't count; it declares an ordinary parameter named `this`.
+- A parameter declared with the keyword `this` that isn't the first parameter is an error.
+
+Java's receiver parameter is a precedent: Java allows an explicit `this` parameter, first, specifically so you can attach annotations to it.
+
+IDE refactorings should be able to expand a minimal lambda signature into an explicit one, to aid in sound refactorings.
+`{ x => ... }` might have an implicit `this` parameter, and `{ (this: Foo, x) => ... }` makes it explicit.
+
+### Resolving bare words in block lambdas
+
+I see two main approaches.
+
+#### Approach A: type-dependent, inside out
+
+We can't resolve names in a block lambda, other than its declared parameters, until we have type information about the parameter of the call that the block lambda is passed to.
+
+We don't need a full type.
+We need to know which class, interface, or type formal receives the lambda; if it's a `?` type, we ignore the `?`.
+From that type's definition and type parameters, we can find the class or interface definition that is the static type of `this`, which is enough to ask "does it have a member with this name?"
+
+Then, for each bare name, we decide which `this`, if any, provides it, based on which members are visible.
+A bare name is a member of the innermost `this` that provides a member matching it, or it isn't a member of any `this`, and we resolve it using normal scoping rules.
+Where masking declarations come between a bare name and the `this` that provides the member, we prefer the innermost.
+
+- **Pro:** innermost to outermost follows programmers' expectations of how masking works.
+- **Con:** it intermingles typing with name resolution, requiring more inference steps, which may mean we can't infer as aggressively.
+
+This needs the ready loop to export at least the `this` parameter types of functional interfaces early enough to help with bare name resolution.
+That shouldn't need a full typing pass: knowing that `this` is a `ListBuilder` of some unknown element type still tells us that `this` has an `add` member, even if it doesn't let us enumerate the applicable extension methods.
+So knowing which functional interface, or something about the arrow type, is useful.
+
+#### Approach B: assume minimal masking
+
+If a bare name doesn't correspond to a name in scope, we assume it's a member of `this`.
+
+There's some design space here.
+
+- **Tiers.** Things declared in the same file take priority, if they're in scope; then members of `this`, assuming they're visible.
+  If a name matches a builtin, we could suspend judgment, tentatively saying "a member of `this`, or a builtin", and decide once type information is available.
+- **Or a small, fixed set of builtins.** We say our set of language builtins is very small, and we'll keep it that way.
+  If you explicitly want a member of `this`, you can always write `this.` in front of it, and IDEs can help with that.
+
+- **Pro:** we can do a lot of name resolution before typing happens, which to some degree disentangles the two.
+- **Con:** adding a builtin potentially breaks a lot of existing code, so we'd have to be careful not to.
+- **Con:** with wildcard imports, something added to a library has all its names unpacked into the local scope, where they now take precedence over members declared deeper.
+  There's potential for annoying bugs.
+
+We can always disambiguate explicitly with `this.`, and if need be we could add syntax that says "definitely not a member of `this`".
+That means inventing syntax again, but it's something IDEs could use, for semantics-preserving refactorings and quick fixes.
+
+If ambiguities that don't surface as type errors are rare in the wild, I think there's a lot of benefit to this approach.
+
+#### Prior art to research
+
+How have languages that do this kind of thing fared?
+Some starting points, to be checked:
+
+- **Kotlin** resolves an unqualified name to local declarations first, then to members and extensions of the implicit receivers from innermost out, then to top-level declarations and imports.
+  So a local beats a receiver's member, but a receiver's member beats a top-level function, which is a hybrid of A and B.
+  Its `@DslMarker` annotation stops an inner DSL lambda from implicitly using an outer receiver of the same DSL, which was added because outer receivers leaking into inner blocks caused bugs.
+- **Groovy** closures have an owner, the lexically enclosing object, and a delegate, which a DSL sets, and a *resolve strategy* that chooses the order: owner first, the default, delegate first, or one only.
+  Gradle's build scripts are the large-scale experience with this.
+- **Ruby**'s `instance_eval` and `instance_exec` run a block with `self` rebound.
+  A bare word that's a local variable assigned earlier stays a local; anything else is a method call on `self`.
+  That's approach B, and the familiar complaint is that methods of the outer `self` become unreachable inside the block.
+- **Swift** I don't remember having a qualified `self`; its result builders transform statements rather than rebinding `self`.
+  Static languages are more likely to provide examples, so it's worth looking further.
+
+#### Still to do
+
+Once a block lambda is known to have a `this` parameter, how do we map the `this` parameters' types to groups of available bare words, to enable resolution?
 
 ## Rationale
 
+Test blocks already show that a block lambda with a `this` is useful.
+This proposal generalizes them, so that library authors, not just the compiler, can offer structured approaches.
+
+A qualifier on `this`, rather than relying only on aliasing `this` to a local, lets IDEs and programmers state which `this` a member comes from, which sound refactorings need.
 
 ## Compatibility
 
+Code that doesn't use block lambdas with a `this` parameter resolves as it does now.
+
+Test blocks become one use of the general mechanism, and should keep working unchanged.
+
+Under approach B, adding a builtin or a name to a wildcard-imported library can change what existing code means, so either the builtins must stay fixed, or such changes need care.
 
 ## Implementation
 
-
+- Parse `this` as the first parameter in parameter lists and functional interface types, and `this@Qualifier`.
+- Under approach A, have the ready loop export functional interfaces' `this` parameter types early enough for bare name resolution.
+- Map a `this` type to the bare words it makes available, including inherited non-private members.
+- Re-express the test macro's `this` using the general mechanism.
 
 ## Testing and examples
 
-
+- A `this` parameter that isn't first is an error.
+- `` nym`this` `` as a parameter name is an ordinary parameter.
+- A block lambda passed to a functional interface with a `this` parameter resolves bare words to members of that type.
+- Nested block lambdas with two `this` values: a bare word provided by both resolves as the chosen approach says, and `this@Qualifier` reaches the outer one.
+- A local declaration that masks a member of `this`.
+- Under approach B, a builtin with the same name as a member of `this`.
+- Test blocks still fail when a soft assertion fails, however the block exits.
 
 ## Documentation
 
+- Where we document functional interfaces and function definitions, refer to a new section on `this` parameters: they're optional; here's the syntax; and point to block lambdas.
+- In the documentation for block lambdas: you've got a block lambda, and you can do this cool thing with it.
+  All you need is a functional type for the block lambda parameter that specifies a `this` parameter.
+  You don't need `this.` syntax, but if you ever run into trouble, use it.
 
 ## Effect on Backends
 
@@ -122,3 +281,19 @@ function outer() {
 
 ## Open Issues
 
+### Which approach to bare word resolution?
+
+Type-dependent inside out (A), or assume minimal masking (B)?
+That depends partly on research into how Kotlin, Groovy, Ruby, and others have fared, and partly on how often real ambiguities that aren't type errors come up.
+
+### The qualifier
+
+A type name only, or also Kotlin-style implicit labels from the callee's name, as in `this@buildList`?
+
+### "Definitely not a member of `this`"
+
+Under approach B, do we need syntax to say a bare word isn't a member of `this`, and if so, what?
+
+### Growth of builtins
+
+Under approach B, can we commit to keeping the set of builtins small and fixed?
