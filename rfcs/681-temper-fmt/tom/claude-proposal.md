@@ -4,7 +4,7 @@
 
 Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
 
-Last updated: 2026-11-26
+Last updated: 2026-11-30
 
 Status: Draft
 
@@ -18,8 +18,9 @@ The user reference is `docs/tools/fmt.md` there; the rules below match it.
 
 - **No options and no line width.** It sets spacing and indentation and
   keeps the author's line breaks.
-- **Lists are the exception:** the author picks their layout with two
-  signals, a line break after the open bracket and a trailing comma.
+- **Lists and blocks are the exceptions:** the author picks a list's
+  layout with two signals, a line break after the open bracket and a
+  trailing comma; a block is on one line, or has one statement per line.
 - **Safe:** it never changes what code means, and checks that before
   writing anything.
 - **Everywhere:** the command line, CI (`--check`), and the language
@@ -91,12 +92,13 @@ let p = { x: 1, y: 2 };         // after
 
 ### Lines
 
-- **S4. Line breaks are the author's,** except inside lists (S7). Blank
-  lines stay, but at most one in a row, and none at the start of a file
-  or at a code block's edges. *Tests:* `lines`, `fmt`, `rules`.
+- **S4. Line breaks are the author's,** except in blocks (S7) and
+  lists (S8). Blank lines stay, but at most one in a row (at a code
+  block's start and end too), and none at the start of a file. *Tests:*
+  `lines`, `fmt`, `rules`.
 - **S5. Indentation:** two spaces per bracket level, and two for a line
   continuing its statement. A line that starts a statement, or one
-  starting with `;`, `;;`, or `,`, doesn't continue. *Tests:* `fmt`,
+  starting with `;` or `,`, doesn't continue. *Tests:* `fmt`,
   `lines`.
 
 ```temper
@@ -140,9 +142,44 @@ if (
 }
 ```
 
-### Lists
+### Blocks and lists
 
-- **S7. The author picks a list's layout** (arguments, parameters, list
+Brackets hold blocks or lists.
+
+- **S7. A block is on one line, or has one statement per line,** so
+  none hides at the end of another's line. A block (`{ }` holding
+  statements) over several lines gets a line break:
+  - after the `{`, or after a function literal's `=>`, its header
+    staying where it is;
+  - after a `;` with the next statement on its line;
+  - before the `}`.
+
+  But a block's only statement, starting on the `{` line (after the
+  header, if any) and ending on the `}` line, hugs its braces, as a
+  list's lone item hugs its brackets. Object literals are lists (S8);
+  the `;`s of a `for` header end no statements; the top level of a file
+  or code block over several lines has one statement per line too.
+  *Tests:* `lines`.
+
+```temper
+let f(): Void { a();
+  b(); }         // before
+let f(): Void {
+  a();
+  b();
+}                // after
+run { x => a(); b()
+}                // before
+run { x =>
+  a();
+  b()
+}                // after
+let g(): Int { do {
+  a()
+} orelse 0 }     // stays: its only statement hugs
+```
+
+- **S8. The author picks a list's layout** (arguments, parameters, list
   and object literals, type arguments, grouping parentheses, indices):
 
   | You write | Layout |
@@ -176,11 +213,11 @@ f(
 
 ### What stays as written
 
-- **S8. Text:** comments' text, strings (including `\u{ }` runs), and
+- **S9. Text:** comments' text, strings (including `\u{ }` runs), and
   prose in `.temper.md` files. Only trailing spaces go, and a file ends
   with one line break. *Tests:* `fmt`, `rules`, `comments`.
-- **S9. Comments move with the code:** a comment on its own line indents
-  like the code after it, its lines together; a doc comment's star
+- **S10. Comments move with the code:** a comment on its own line indents
+  like the code around it, its lines together; a doc comment's star
   gutter lines up one column past the `/`. *Tests:* `comments`.
 
 ```temper
@@ -201,9 +238,10 @@ becomes
 let inc(n: Int): Int { n + 1 }
 ```
 
-- **S10. `// fmt: off` … `// fmt: on`** keeps lines exactly as written.
-  Without `// fmt: on`, the region ends where its enclosing brackets
-  close, or at the end of the file or code block. *Tests:* `comments`,
+- **S11. `// fmt: off` … `// fmt: on`** keeps lines exactly as written.
+  The region ends at its `// fmt: on` or where the brackets around it
+  close, whichever is first, or else at the end of the file or code
+  block. *Tests:* `comments`,
   `rules`.
 
 ```temper
@@ -217,7 +255,7 @@ let sizes = [
 
 ### Tools
 
-- **S11. The same everywhere:** `temper fmt [PATH]...` formats files and
+- **S12. The same everywhere:** `temper fmt [PATH]...` formats files and
   directories; `--check` changes nothing and exits 1 if anything needs
   formatting; the language server formats documents and ranges with the
   same code, and VS Code formats on save by default. *Tests:* LSP tests,
@@ -228,7 +266,7 @@ let sizes = [
 Worked out while building it, on
 [#692](https://github.com/temperlang/temper/pull/692).
 
-- **Tokens laid out by the tree (S1, S2, S5–S7):** the formatter
+- **Tokens laid out by the tree (S1, S2, S5–S8):** the formatter
   rewrites only the space between the parse's tokens, so comments and
   layout survive, and reads the parse tree for structure: which
   operators are infix, where lists, headers, and statements begin and
@@ -240,12 +278,19 @@ Worked out while building it, on
     (`orelse`, `is`, `as`, `extends`, …), postfix operators, `new`, and
     others no rule settles yet. Space before `<` always stays, since it
     decides whether `<` is an angle bracket.
-  - **S7:** a list keeps its line breaks when it has a comment between
+  - **S8:** a list keeps its line breaks when it has a comment between
     items, holds only literals (a data table), or holds a multi-quoted
     string.
-  - **S9:** a comment stays where it is when moving it would cross the
+  - **S10:** a comment stays where it is when moving it would cross the
     margin or mix tabs and spaces. A multi-quoted string's tab-indented
     lines stay too.
+- **S7's are the only line breaks added** outside lists. Over core,
+  std, test programs, docs, and six libraries, it changed only four
+  lines (`class X extends Special {}; new X()` in std's regex, now
+  split); 225 function literals already put only their header on the
+  `{` line, and std json's `{ do {` ... `} orelse panic() }` hugs. It
+  counts lines as formatted, so a list made tall by its trailing comma
+  can make a block span lines, and formatting again changes nothing.
 - **Line endings:** a CRLF file stays CRLF. A carriage return without a
   line feed is refused, since editors and Temper disagree on it.
 - **Writing files:** each is written whole or not at all, to a new file
@@ -343,7 +388,18 @@ groups:
   test).
 - Editor docs and the VS Code README: format on save and how to turn it
   off.
-- Release notes: not yet; #692 should add an entry.
+- Release notes: an entry under Unreleased.
+
+## Future options
+
+Not open in this RFC, but possible later:
+
+- **Line widths and wrapping:** for consideration in a future pre-1.0
+  RFC. This RFC keeps the author's line breaks (see "No width").
+- **Opt-in column alignment for lists,** between a marker pair such as
+  `// fmt: columns on` and `// fmt: columns off`. Backward compatible,
+  since only marked regions change, and it avoids automatic alignment's
+  diff churn.
 
 ## Open issues
 

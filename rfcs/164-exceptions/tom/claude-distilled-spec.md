@@ -14,7 +14,9 @@ up front, with implementation details kept apart. Draft for Tom; names
   own sealed roots, which extend core's `Error`. Core's are under
   `CoreError`: `ParseError` (conversions), `MissingKey` (`Mapped.get`,
   `MapBuilder.remove`), `InvalidCodePoint`, `BrokenPromise` (`await`), and
-  `BrokenGenerator` (a generator's `next()`).
+  `BrokenGenerator` (a generator's `next()`). Core's errors have no
+  fields: each message says what's wrong without repeating the input,
+  which may be large or secret (`invalid Int32`, `missing key`).
 - **S2. Every error has** `message: String` and `cause: Error?`.
 
 ### Throwing
@@ -56,17 +58,32 @@ up front, with implementation details kept apart. Draft for Tom; names
   call can't fail. Arguments that throw different types give their
   join (S8). Core's callback methods (`map`, `filter`, `sort`, …) and
   std's regex `replace` are generic this way.
+- **S11a. Handlers act only on statically known error types.** A
+  handler (`orelse`, `catch`) whose body may throw an error parameter,
+  alone or joined with others, is a compile error for now, on every
+  backend: generic code declares `throws E` and lets it pass. Hosts that
+  erase `E` can't check it, so a handler would catch a host's own
+  exceptions too. A handler of core's `Error` itself (std's and tests'
+  `throws Error`) catches any error on purpose. Later, a reified "is
+  this an `E`?" check ([RFC 670](../../670-type-associated-operators/tom/claude-error-checks.md);
+  [claude-generic-handlers.md](claude-generic-handlers.md)) could allow
+  them, backward compatibly.
 
 ### Async and generators
 
 - **S12. `await`** throws `BrokenPromise` when its promise is broken.
+  A promise host code broke with its own exception passes that as it
+  is.
 - **S13. Generators.** A generator body that may throw makes a
   `Generator<Y>`; one that can't makes a `SafeGenerator<Y>`.
   `Generator.next()` throws `BrokenGenerator`, whose `cause` is the
   error the body threw, and the generator is done;
   `SafeGenerator.nextSafe()` can't fail. `BrokenGenerator` is core's,
   under `CoreError`, so a body passing on an inner generator's error
-  declares it as any other.
+  declares it as any other. `next()` wraps only what the body declares
+  (checked as handlers check it); a host's exception or a panic passes
+  as it is. A body that may throw an error parameter is a compile error
+  for now (S11a).
 
 ## Implementation notes
 
@@ -87,6 +104,34 @@ up front, with implementation details kept apart. Draft for Tom; names
   core's callback methods.
 - **Handlers:** a handler whose body can't run is dropped by a shared
   lowering; a function's result counts as a used value.
+- **Host mapping (decided 2026-11-28; built):** a handler checks
+  its declared types, so a host's own exception passes one of a
+  specific type or of several libraries' roots (a few class checks), as
+  a panic does; only a handler of core's `Error` itself (std's and
+  tests' `throws Error`) catches anything but a panic. Handlers of an
+  error parameter are compile errors for now (S11a, decided
+  2026-11-30). No marker type:
+  core's `Error` in host signatures is the host's own (Python
+  `Exception`, JS `Error`, Java `RuntimeException`, C# `Exception`, Lua
+  any value), with `message` and `cause` its native ones. Every panic is
+  the runtime's own, division by zero's too (a check, never a host's
+  `ArithmeticException`); Java's panics are `AssertionError`s; JS and
+  Lua panics are marked (`TemperPanic`, panic tables). Python's core
+  errors are standard errors too (`ParseError` and `InvalidCodePoint`
+  `ValueError`s, `MissingKey` a `KeyError`); errors keep host stack
+  traces, and core's conversions don't throw internally. Rust and C++
+  are unchanged. Every exception backend asks tmpl's one helper what a
+  handler catches (one type, each library root, or anything but a
+  panic) and writes it in the host's form (`except (A, B)`, a Java
+  multi-catch, C#'s `when` filter, `instanceof` checks, `temper.catch`'s
+  type list); `assertPanics` passes only on Temper's own panics, so a
+  host's exception in its block fails the test, as a thrown error does.
+  A generator's step wraps only what its body declares: on exception
+  hosts, tmpl wraps the body in a handler of those types that throws
+  `BrokenGenerator`; Rust's and C++'s runtimes wrap error values. An
+  `await` throws what broke its promise as it is: a `BrokenPromise`, as
+  Temper and the runtimes' I/O break one, or a host's exception (decided
+  2026-11-30).
 - **Promises:** `Promise<T, E>` was prototyped with core-only default
   type arguments and shelved: Temper has no default type arguments.
 
