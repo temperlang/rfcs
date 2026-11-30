@@ -862,6 +862,16 @@ Generated code would also need the backend's `impl_any_value_trait!`, as other c
 
 ## Open Issues
 
+### Style concention for member names
+
+What naming convention for members in a class.
+
+Java uses SHOUTY\_CASE because Java encourages SHOUTY\_CASE for `public static final` constants and its `enum`s were designed to replace groups of similarly named constants.
+
+Sum types typically use same convention for sub-types as super, so UpperCamel in Temper.
+
+MVS: I used UpperCamel, e.g. *Plus*, in the *Operations* example, but now that I see it, I hate it.  Maybe *lowerCamel*.
+
 ### Looking up an ordinal that's out of range
 
 This is about the generated lookup, `Operation.fromOrdinal(7)`, not about `when`, which panics as above.
@@ -883,3 +893,10 @@ It seems like an easy win, without many downsides.
 The obvious one: if an enum has 32 members and you add another, that's potentially a breaking change.
 
 It's also something we could punt on for the initial implementation, and add as gravy afterwards, or make opt-in.
+
+### Names / toString by default in Temper
+
+In some backends, the identifier text affects the name.  [Java's `Enum.name()`](https://docs.oracle.com/javase/8/docs/api/java/lang/Enum.html#name--) returns the member name "exactly as declared in its enum declaration" so having semantics for accessors like that by storing the Temper name either requires not adjusting member names to fit local naming style, or not connecting Temper's name to the local language fixed name.
+
+Should Temper not expose a String version for enum members, so assign no semantics, or should we recomment that String accessor be exposed as something like `.temperName` instead of as the default name?
+
