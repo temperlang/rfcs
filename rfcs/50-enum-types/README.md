@@ -230,8 +230,37 @@ TODO: Is this already done in Tempest?
 
 ## Documentation
 
-- TODO: A reference section on enum declarations: members, ordinals, equality, comparison, and why there are no generic enums, pointing to sealed interfaces for that case.  Builtin `enum`
-- TODO: A tutorial example, such as Java arithmetic operations.  See above.
+### New builtin `enum`
+
+The `enum` declaration ketword declares a type the same way `class` does.
+
+But unlike a `class` an `enum` has a fixed number of instances; you
+don't create `new` instances of an enum type.
+
+This makes them great for representing unchanging groups (north,
+south, east, west), state variable values (pending, shipped,
+delivered), and exhaustively matched groups (sortedAscending,
+sortedDescending).
+
+Importantly, if a `when` expression's type is an enum type and its
+cases list every member, then you do not need an `else ->` case.
+
+(INCLUDE *Operations* example from above here, and its rough equivalence)
+
+Note that you can use static member lookup syntax to get a member.
+
+TODO: Continue with examples that continue on from that example to show:
+
+- getting the ordinal value
+- looking up an enum member by ordinal (TODO spec a way to do this)
+- creating a bitfield of ordinals.
+- comparing enum values via `<` and `==`
+
+### Callout to `enum` from existing docs
+
+TODO: From when to mention exhaustivity.
+
+TODO: From static to recommend preferring enums to groups of similarly named statics.
 
 ## Effect on Backends
 
