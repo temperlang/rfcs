@@ -28,7 +28,7 @@ This proposal has three problems to solve:
 
 1. a syntax for qualified `this`, to say which of several `this` values is meant;
 1. a syntax for declaring a `this` parameter, in a functional interface type and in an explicit block lambda signature;
-1. how bare words in block lambdas resolve, when some of them may be members of a `this`.
+1. how bare words in block lambdas resolve, when some of them may be implicit members of a (possibly implicitly declared) `this` parameter in scope.
 
 ## Background
 
@@ -41,9 +41,11 @@ Things happen on entry into a block and on exit from it, so there can be corresp
   A `processFile` operation takes a block lambda.
   Just before the block starts, the file is opened, and within the block, it's available.
   Then, regardless of how control leaves the block, any cleanup on the file handle happens.
+  Users of this operation do not need to worry about cleanup; the same `processFile` user function
+  via which they specify the file and the operation on its content handles all that.
 - **Structured parsing.**
   The block structure mirrors what you'd do in a handwritten recursive descent parser.
-  You consume some tokens, delegate parsing a prefix of the remaining input to another parser, and abandon a parsing context when you don't find the token you expected, failing over to another part of the grammar.
+  You consume some tokens, delegate parsing a prefix of the remaining input to another parser, and abandon a parsing context when you don't find the token you expected, backtracking to another part of the grammar.
   Intermediate parse states are cleaned up consistently, so what you end up with is guaranteed to reflect the grammar expressed in the code.
 - **Structured building** of tree structures, where the tree's structure mirrors, to some degree, the code's structure.
 
@@ -57,7 +59,7 @@ Where structured approaches work, they're really good for code quality and softw
 ### Bare words and `this`
 
 Bare words in program texts need to be resolved to references.  In the
-examples above, `test` is a bare word that eventually resolves to a
+examples in the abstract above, `test` is a bare word that eventually resolves to a
 reference to the `test` builtin, `assert` is a bareword that resolves
 to `this.assert` based on the fact that there is a `this` type in
 context whose type is `Test` from `std/testing`.  In the second
@@ -126,15 +128,32 @@ New syntax should be familiar to our target audience, if there are familiar anal
   It writes `this@label`, where the label can be a type name, from class nesting, or the label of a block lambda.
   Kotlin uses the same labels to disambiguate `break` and `continue`, on arbitrary labeled blocks and loops, so it's a pretty flexible mechanism.
 
-I propose following Kotlin: `this` followed by an unambiguous qualifier, `this@Qualifier`.
+I propose following Kotlin: `this` followed by an unambiguous qualifier.
 
-The qualifier names a type: the enclosing class or interface, or the declared `this` type of an enclosing block lambda.
+The qualifier names one of these:
+
+- a type, the enclosing class or interface, or
+- the declared `this` type from the signature of an enclosing block lambda.
+- the implied `this` type of an enclosing block lambda whose receiver parameter's functional type specifies a `this` parameter.
+
 A general way for a block lambda to give itself a name would probably encourage recursive block lambdas, which is a can of worms we don't want to open.
 And if a function's name were the qualifier, `name.this` would be ambiguous with a member access.
 Kotlin's implicit lambda labels sidestep both: a lambda's label is the name of the function it's passed to, as in `this@buildList`, so a lambda gets a usable label without being able to name itself.
 That might be worth adopting too.
 
 I don't think we want to rethink our syntax for labeled `break` and `continue`, but going full Kotlin in this respect wouldn't be terrible.
+
+Possible syntactic changes involving `@` in infix position:
+
+- `this@Qualifier` is one reference, not `this` followed by a decoration.
+- `Qualifier @ {...}` is a block lambda given a qualifier name.  Similar to Kotlin syntax.
+- `break@label`, `continue@label`, `return@Qualifier`, `yield@Qualifier`: Possible syntax for specifying which label or block a control-flow statement is referring too.  Perhaps `break label` would be legacy syntax for `break@label`.
+
+So the rule here is that `@` is in infix position when it is:
+
+- Preceded by keyword `this`
+- Followed by an open-curly token.
+- Possibly preceded by one of the control flow keywords above: `break`, `continue`, `return`, `yield`.
 
 ### `this` parameters
 
@@ -158,9 +177,83 @@ IDE refactorings should be able to expand a minimal lambda signature into an exp
 
 ### Resolving bare words in block lambdas
 
-I see two main approaches.
+There are two main approaches explored here which differ in how much resolution can happen before any type information is available.
 
 #### Approach A: type-dependent, inside out
+
+The rule here is to resolve a bare name to a member of a `this` parameter for a block when there is a scope such that:
+
+- There is a `this` parameter for that block
+- There is no nested `this` parameter or block with an explicit masking declaration that is narrower and also contains the bare name,
+
+For example, regardless of whether the `this` parameters are explicit as below, or implied by the callee's functional receiver:
+
+```ts
+// Assuming these definitions,
+
+interface Foo {
+  bareName: String;
+}
+
+@fun interface FooBlock(this: Foo): Void;
+
+let f(fooBlock: FooBlock): Void { ... }
+
+
+// Example 1: no masking
+
+f a@{ (this: Foo) =>
+
+  bareName  // resolves to this@a.bareName
+
+}
+
+
+// Example 2: no masking, implicit this
+
+f a@{ // No signature.  This parameter known to be a Foo based on f's signature.
+
+  bareName  // resolves to this@a.bareName
+
+}
+
+
+// Example 3: nested block lambdas and masking
+
+f b@{
+
+  bareName  // resolves to this@b.bareName
+
+  f c@{
+
+    bareName;  // resolves to this@c.bareName
+
+  }
+
+  let bareName = "foo";
+
+  bareName;  // resolves to that let declaration which masks this@b.bareName
+  this.bareName;  // resolves to this@b.bareName; explicit but unqualified `this` resolves to the narrowest `this` name with a visible member of that name.
+}
+
+// Example 4: not masked
+
+do {
+  bareName;  // No this parameter with a bareName in scope, nor a declaraiton.  ERROR: Resolves to a builtin-name with no referent.
+
+  let bareName = "foo";
+
+  f d@{
+
+    bareName;  // resolves to this@d.bareName.  this@d's scope is narrower than the scope containing `let bareName` above.
+
+  }
+
+  bareName;  // resolves to the `let` declared `bareName` in this scope above.
+
+  this.bareName;  // ERROR: no `this` parameter in scope.
+}
+```
 
 We can't resolve names in a block lambda, other than its declared parameters, until we have type information about the parameter of the call that the block lambda is passed to.
 
@@ -182,6 +275,76 @@ So knowing which functional interface, or something about the arrow type, is use
 #### Approach B: assume minimal masking
 
 If a bare name doesn't correspond to a name in scope, we assume it's a member of `this`.
+
+Here are the examples from above, but with these rules applied and `NOTE` where they differ.
+
+```ts
+// Assuming these definitions,
+
+interface Foo {
+  bareName: String;
+}
+
+@fun interface FooBlock(this: Foo): Void;
+
+let f(fooBlock: FooBlock): Void { ... }
+
+
+// Example 1: no masking
+
+f a@{ (this: Foo) =>
+
+  bareName  // resolves to this@a.bareName
+
+}
+
+
+// Example 2: no masking, implicit this
+
+f a@{ // No signature.  This parameter known to be a Foo based on f's signature.
+
+  bareName  // resolves to this@a.bareName
+
+}
+
+
+// Example 3: nested block lambdas and masking
+
+f b@{
+
+  bareName  // resolves to this@b.bareName
+
+  f c@{
+
+    bareName;  // resolves to this@c.bareName
+
+  }
+
+  let bareName = "foo";
+
+  bareName;  // resolves to that let declaration which masks this@b.bareName
+  this.bareName;  // resolves to this@b.bareName; explicit but unqualified `this` resolves to the narrowest `this` name with a visible member of that name.
+}
+
+// Example 4: not masked
+
+do {
+  bareName;  // No this parameter with a bareName in scope, nor a declaraiton.  ERROR: Resolves to a builtin-name with no referent.
+
+  let bareName = "foo";
+
+  f d@{
+
+    bareName;  // NOTE: resolves to that `let` declaration above even though `this@d` is in scope and has a member named `bareName`.
+
+  }
+
+  bareName;  // resolves to the `let` declared `bareName` in this scope above.
+
+  this.bareName;  // ERROR: no `this` parameter in scope.
+}
+```
+
 
 There's some design space here.
 
@@ -237,12 +400,16 @@ Under approach B, adding a builtin or a name to a wildcard-imported library can 
 
 ## Implementation
 
+- Implement the infix `@` parsing rules from above.
 - Parse `this` as the first parameter in parameter lists and functional interface types, and `this@Qualifier`.
+- Under approach A, suspend judgement about bare-name resolution in block lambdas but preserve enough information about possible `this` and non-`this` resolutions so that once type info is available, we can fully resolve them.
 - Under approach A, have the ready loop export functional interfaces' `this` parameter types early enough for bare name resolution.
 - Map a `this` type to the bare words it makes available, including inherited non-private members.
 - Re-express the test macro's `this` using the general mechanism.
 
 ## Testing and examples
+
+TODO
 
 - A `this` parameter that isn't first is an error.
 - `` nym`this` `` as a parameter name is an ordinary parameter.
@@ -253,6 +420,8 @@ Under approach B, adding a builtin or a name to a wildcard-imported library can 
 - Test blocks still fail when a soft assertion fails, however the block exits.
 
 ## Documentation
+
+TODO
 
 - Where we document functional interfaces and function definitions, refer to a new section on `this` parameters: they're optional; here's the syntax; and point to block lambdas.
 - In the documentation for block lambdas: you've got a block lambda, and you can do this cool thing with it.
@@ -297,3 +466,9 @@ Under approach B, do we need syntax to say a bare word isn't a member of `this`,
 ### Growth of builtins
 
 Under approach B, can we commit to keeping the set of builtins small and fixed?
+
+### Infix `@` syntax for `break`, etc.
+
+Do we also make Kotlin-esque infix `@` syntax the preferred syntax for jump statements?
+
+If so, do we preserve the legacy C-esque `break label` syntax in Temper?
