@@ -2,7 +2,7 @@
 
 Author(s): Mike S.
 
-Last updated: 2026-11-28
+Last updated: 2026-11-30
 
 Status: Draft
 
@@ -98,7 +98,7 @@ export enum Operation(
 }
 ```
 
-That corresponds roughly to this Temper code:
+That corresponds roughly to this Temper code, but the auto-generated constructor is `private`:
 
 ```ts
 export @imu  // Enums are imu
@@ -256,16 +256,618 @@ Some host-specific notes from the survey:
 - **TypeScript**: numeric enums get a reverse mapping from values to names, and `const enum`s are inlined as integers.
   Either can work with an array lookup for the objects.
 
-Some backends need extra help with `when`.
-Even if you cover all of an enum's ordinal values when switching on it, the host compiler might not recognize that, and require a default case that panics.
-The tmpl translator can help, if it's a burden: it can record that every case of a `when` is either the `else` case or a match against a member of the same enum, and which enum class they're matching against.
+A `when` that covers every member of an enum without an `else` translates as if it ended with `else -> panic();`.
+Java already does this: `javac` gives each `switch` over an enum an implicit default that throws `IncompatibleClassChangeError` (`MatchException` from Java 21), because the enum class loaded at run time might not be the version the `switch` was compiled against.
+The same can happen to a Temper library linked against a newer version of another library's enum, and it gives the hosts that insist on a default case, like C#'s `switch` expressions and C++'s `-Wreturn-type`, the default they want.
+A backend can leave the panic out where the host already supplies one, as Java's does, or where the host checks exhaustiveness against the enum it actually runs with, as Rust's `match` does.
+
+The tmpl translator can help: it can record that every case of a `when` is either the `else` case or a match against a member of the same enum, and which enum class they're matching against.
 
 
-TODO: show the operations example above translated to each existing backend.
+### Translating the `Operation` example
+
+These sketches show how the [`Operation` example](#syntax-proposal) might translate to each existing backend.
+Each element of the internal representation should be easy to find in the output:
+
+| Internal representation | C++ | C# | Java | JavaScript | Lua | Python | Rust |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `class Operation` | `struct Operation`, with `enum class Operation::Ordinal` | `class Operation`, with `enum OperationOrdinal` | `enum Operation` | `class Operation` | `temper.type` | `class Operation(Enum)` | `enum Operation`, with `OperationStruct` |
+| `ordinal` | `ordinal` (an `Ordinal`), `get_ordinal()` | `Ordinal` (an `OperationOrdinal`) | `ordinal()` | `ordinal` | `ordinal` | `ordinal` (the `value`) | `ordinal()` |
+| `name` | `name`, `get_name()` | `Name` | `name()` | `name` | `name` | `name` | `name()` |
+| `operatorText` | `operatorText`, `get_operatorText()` | `OperatorText` | `operatorText`, `getOperatorText()` | `operatorText` | `operatorText` | `operator_text` | `operator_text()` |
+| `static @enumMember Plus` | `Operation::Plus()` | `Operation.Plus` | `Operation.Plus` | `Operation.Plus` | `Operation.Plus` | `Operation.Plus` | `Operation::Plus` |
+| `eval` | `eval` | `Eval` | `eval` | `eval` | `eval` | `eval` | `eval` |
+| `eq` (`_==_`) | pointer equality | reference equality | `==` | `===` | `==` | `is`, `==` | derived `PartialEq` |
+| `cmp` (`_<=>_`) | `compare_to`, `<` and friends | `CompareTo`, `<` and friends | `compareTo` | `compareTo`, and `valueOf` for `<` | `compareTo` | `<` and friends | derived `Ord` |
+| `toString` | `to_string()` | `ToString()` | `toString()` | `toString()` | `toString` | `__str__` | `Display` |
+| list members, look up by ordinal | `values()`, `from_ordinal` | `Values`, `FromOrdinal` | `values()`, `fromOrdinal` | `values`, `fromOrdinal` | `values`, `fromOrdinal` | `list(Operation)`, `Operation(n)` | `VALUES`, `from_ordinal` |
+
+The last row isn't in the internal representation above, but [Implementation](#implementation) calls for it, and it's how a host with number-oriented enums gets back to the object.
+
+Since each ordinal has exactly one object, identity equality is the same as comparing ordinals, so most hosts need no `==` of their own.
+
+Member names stay as written, `Plus` rather than `PLUS`, even where the host's convention is upper case.
+The `name` that Temper code sees is `"Plus"`, and Java's `name()` and Python's `.name` come from the member's name in the host, so keeping it means the host's own name is the Temper one.
+
+**Splitting.**
+Where the host's enums are integers, as in C# and C++, the Temper enum becomes two declarations: a class of objects and an integer enum of ordinals.
+The rule is that the Temper name goes to the class, because that's the type Temper signatures mention, and the integer enum is named for what it holds, the ordinal:
+
+- C++ nests it, as `Operation::Ordinal`.
+- C# can't nest a type with the same name as a member (`Ordinal`), so it's a sibling, `OperationOrdinal`.
+
+So someone who knows the rule and wants a number to `switch` on or store reaches for `…Ordinal`; for anything else, it's the Temper name.
+
+These are sketches, not the backends' output.
+Module initialization, file layout, and documentation comments are simplified; real output would use each backend's usual machinery for statics, as in [`classes-static-properties`](https://github.com/temperlang/temper/tree/main/crates/temper-funtests/cases/classes/static-properties).
+They assume the module is `arithmetic`.
+
+#### C++
+
+C++'s `enum class` holds the ordinals, and `Operation` stays a class of shared objects, as other Temper classes are.
+`eval` switches on the ordinal, which `-Wswitch` checks covers every member.
+The compiler can't rule out an `Ordinal` that isn't one of the four, so the end of `eval` is reachable as far as `-Wreturn-type` is concerned; that's where the implicit `else -> panic();` goes.
+
+```cpp
+// init.hpp
+namespace arithmetic {
+
+struct Operation : public std::enable_shared_from_this<Operation> {
+  // The ordinals: `Operation::Ordinal::Plus` is 0, and so on.
+  enum class Ordinal : int32_t { Plus, Minus, Times, Divide };
+
+  // The members.
+  static std::shared_ptr<Operation> const & Plus();
+  static std::shared_ptr<Operation> const & Minus();
+  static std::shared_ptr<Operation> const & Times();
+  static std::shared_ptr<Operation> const & Divide();
+
+  // All members, in ordinal order, and the member for an ordinal.
+  static std::vector<std::shared_ptr<Operation>> const & values();
+  static std::shared_ptr<Operation> const & from_ordinal(Ordinal ordinal);
+
+  Ordinal const ordinal;
+  temper::core::Str const name;
+  temper::core::Str const operatorText;
+
+  int32_t get_ordinal() const;
+  temper::core::Str get_name() const;
+  temper::core::Str get_operatorText() const;
+
+  double eval(double x, double y) const;
+  int32_t compare_to(Operation const & that) const;
+  temper::core::Str to_string() const;
+
+ private:
+  Operation(Ordinal ordinal, temper::core::Str name, temper::core::Str operatorText);
+};
+
+bool operator<(Operation const & a, Operation const & b);
+bool operator<=(Operation const & a, Operation const & b);
+bool operator>(Operation const & a, Operation const & b);
+bool operator>=(Operation const & a, Operation const & b);
+
+}  // namespace arithmetic
+
+// init.cpp
+namespace arithmetic {
+
+std::vector<std::shared_ptr<Operation>> const & Operation::values() {
+  static std::vector<std::shared_ptr<Operation>> const members {
+    std::shared_ptr<Operation>(new Operation(Ordinal::Plus, TEMPER_STR("Plus"), TEMPER_STR("+"))),
+    std::shared_ptr<Operation>(new Operation(Ordinal::Minus, TEMPER_STR("Minus"), TEMPER_STR("-"))),
+    std::shared_ptr<Operation>(new Operation(Ordinal::Times, TEMPER_STR("Times"), TEMPER_STR("*"))),
+    std::shared_ptr<Operation>(new Operation(Ordinal::Divide, TEMPER_STR("Divide"), TEMPER_STR("/"))),
+  };
+  return members;
+}
+
+std::shared_ptr<Operation> const & Operation::from_ordinal(Ordinal ordinal) {
+  return values().at(static_cast<size_t>(ordinal));
+}
+
+std::shared_ptr<Operation> const & Operation::Plus() { return from_ordinal(Ordinal::Plus); }
+// … and likewise for Minus, Times, and Divide.
+
+int32_t Operation::get_ordinal() const { return static_cast<int32_t>(ordinal); }
+
+double Operation::eval(double x, double y) const {
+  switch (ordinal) {
+    case Ordinal::Plus: return x + y;
+    case Ordinal::Minus: return x - y;
+    case Ordinal::Times: return x * y;
+    case Ordinal::Divide: return x / y;
+  }
+  std::abort();  // Every member is covered; this is for other values of `Ordinal`.
+}
+
+int32_t Operation::compare_to(Operation const & that) const {
+  return get_ordinal() < that.get_ordinal() ? -1 : get_ordinal() > that.get_ordinal() ? 1 : 0;
+}
+
+bool operator<(Operation const & a, Operation const & b) { return a.compare_to(b) < 0; }
+// … and likewise for <=, >, and >=.
+
+temper::core::Str Operation::to_string() const { return name; }
+
+}  // namespace arithmetic
+```
+
+Equality is pointer equality on the `shared_ptr`s; ordering is on the objects, `*a < *b`.
+
+#### C\#
+
+C#'s enums are integers, so `Operation` splits into a class and the sibling `OperationOrdinal` enum.
+The class's `Ordinal` property has the enum type, so C# code can `switch` on it with the enum's names; `(int) op.Ordinal` is the number Temper code sees.
+
+C# warns (CS8524) on a `switch` expression over an enum without a `_` case, even when it names every member, since any `int` can be cast to the enum.
+Warnings are errors for generated code, and the implicit `else -> panic();` is the `_` case.
+
+```csharp
+// OperationOrdinal.cs
+namespace Arithmetic;
+
+public enum OperationOrdinal
+{
+    Plus,
+    Minus,
+    Times,
+    Divide,
+}
+
+// Operation.cs
+namespace Arithmetic;
+
+public sealed class Operation : IComparable<Operation>
+{
+    public static readonly Operation Plus = new Operation(OperationOrdinal.Plus, "Plus", "+");
+    public static readonly Operation Minus = new Operation(OperationOrdinal.Minus, "Minus", "-");
+    public static readonly Operation Times = new Operation(OperationOrdinal.Times, "Times", "*");
+    public static readonly Operation Divide = new Operation(OperationOrdinal.Divide, "Divide", "/");
+
+    public static IReadOnlyList<Operation> Values { get; } = new[] { Plus, Minus, Times, Divide };
+
+    public static Operation FromOrdinal(OperationOrdinal ordinal) => Values[(int) ordinal];
+
+    private Operation(OperationOrdinal ordinal, string name, string operatorText)
+    {
+        Ordinal = ordinal;
+        Name = name;
+        OperatorText = operatorText;
+    }
+
+    public OperationOrdinal Ordinal { get; }
+
+    public string Name { get; }
+
+    public string OperatorText { get; }
+
+    public double Eval(double x, double y) => Ordinal switch
+    {
+        OperationOrdinal.Plus => x + y,
+        OperationOrdinal.Minus => x - y,
+        OperationOrdinal.Times => x * y,
+        OperationOrdinal.Divide => x / y,
+        _ => throw new InvalidOperationException(),
+    };
+
+    public int CompareTo(Operation? that) =>
+        that is null ? 1 : ((int) Ordinal).CompareTo((int) that.Ordinal);
+
+    public static bool operator <(Operation a, Operation b) => a.CompareTo(b) < 0;
+    public static bool operator <=(Operation a, Operation b) => a.CompareTo(b) <= 0;
+    public static bool operator >(Operation a, Operation b) => a.CompareTo(b) > 0;
+    public static bool operator >=(Operation a, Operation b) => a.CompareTo(b) >= 0;
+
+    public override string ToString() => Name;
+}
+```
+
+The class is `sealed` with a private constructor, so C# code can't make more members.
+Equality is C#'s default reference equality.
+
+#### Java
+
+Java's enums are object-oriented, so this is nearly one to one, and Java supplies much of the generated code itself:
+`ordinal()` and `name()` are the generated fields, `compareTo` is final and compares ordinals, `toString()` returns `name()`, and `==` is identity.
+The constructor can't be called from outside, so Java code can't make more members.
+A `switch` expression over an enum that names every member needs no `default`; `javac` adds the panic itself.
+
+```java
+package arithmetic;
+
+import java.util.List;
+
+public enum Operation {
+    Plus("+"),
+    Minus("-"),
+    Times("*"),
+    Divide("/");
+
+    private static final List<Operation> VALUES = List.of(values());
+
+    public final String operatorText;
+
+    Operation(String operatorText) {
+        this.operatorText = operatorText;
+    }
+
+    public static Operation fromOrdinal(int ordinal) {
+        return VALUES.get(ordinal);
+    }
+
+    public String getOperatorText() {
+        return this.operatorText;
+    }
+
+    public double eval(double x, double y) {
+        return switch (this) {
+            case Plus -> x + y;
+            case Minus -> x - y;
+            case Times -> x * y;
+            case Divide -> x / y;
+        };
+    }
+}
+```
+
+Java code also gets `EnumSet`, `EnumMap`, `values()`, and `valueOf(String)` for free.
+`fromOrdinal` copies `values()` once, since `values()` returns a new array each call.
+
+#### JavaScript
+
+JavaScript has no enums, so `Operation` is a class like any other, with its members made once and frozen into `values`.
+After that, the constructor refuses to make more.
+
+`valueOf` returns the ordinal, so JavaScript's `<` and `>` compare in declaration order, the survey's "override numeric coercion" option.
+Generated code calls `compareTo`; `valueOf` is for JavaScript users.
+`switch (this)` with `case Operation.Plus:` works because members are compared by identity.
+TypeScript doesn't know the four cases cover every `Operation`, and the implicit `else -> panic();` is the `default`.
+
+```js
+import { type } from "@temperlang/core";
+
+/** @type {readonly Operation[]} */
+let Operation$values;
+
+export class Operation extends type() {
+  /** @type {number} */
+  #ordinal;
+  /** @type {string} */
+  #name;
+  /** @type {string} */
+  #operatorText;
+
+  /** @returns {Operation} */
+  static get Plus() { return Operation$values[0]; }
+  /** @returns {Operation} */
+  static get Minus() { return Operation$values[1]; }
+  /** @returns {Operation} */
+  static get Times() { return Operation$values[2]; }
+  /** @returns {Operation} */
+  static get Divide() { return Operation$values[3]; }
+
+  /** @returns {readonly Operation[]} */
+  static get values() { return Operation$values; }
+
+  /**
+   * @param {number} ordinal
+   * @returns {Operation}
+   */
+  static fromOrdinal(ordinal) {
+    const member = Operation$values[ordinal];
+    if (member === undefined) { throw new RangeError(`${ordinal}`); }
+    return member;
+  }
+
+  /**
+   * Only this module makes members.
+   * @param {number} ordinal
+   * @param {string} name
+   * @param {string} operatorText
+   */
+  constructor(ordinal, name, operatorText) {
+    super();
+    if (Operation$values !== undefined) { throw new TypeError("Operation is an enum"); }
+    this.#ordinal = ordinal;
+    this.#name = name;
+    this.#operatorText = operatorText;
+  }
+
+  /** @returns {number} */
+  get ordinal() { return this.#ordinal; }
+  /** @returns {string} */
+  get name() { return this.#name; }
+  /** @returns {string} */
+  get operatorText() { return this.#operatorText; }
+
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @returns {number}
+   */
+  eval(x, y) {
+    switch (this) {
+      case Operation.Plus: return x + y;
+      case Operation.Minus: return x - y;
+      case Operation.Times: return x * y;
+      case Operation.Divide: return x / y;
+      default: throw new Error("unreachable");
+    }
+  }
+
+  /**
+   * @param {Operation} that
+   * @returns {number}
+   */
+  compareTo(that) { return this.#ordinal - that.#ordinal; }
+
+  /** @returns {number} */
+  valueOf() { return this.#ordinal; }
+
+  /** @returns {string} */
+  toString() { return this.#name; }
+}
+
+Operation$values = Object.freeze([
+  new Operation(0, "Plus", "+"),
+  new Operation(1, "Minus", "-"),
+  new Operation(2, "Times", "*"),
+  new Operation(3, "Divide", "/"),
+]);
+```
+
+A TypeScript-only backend could use a `const enum` of ordinals beside the class, as C# does; for JavaScript, the class is enough.
+
+#### Lua
+
+Lua has no enums, so `Operation` is a `temper.type` like any other class.
+Ordinals are still zero-based, which means looking one up in Lua's one-based `values` adds one.
+
+Lua libraries idiomatically select options by string, so `fromName` might be worth generating too.
+That's a backend choice; Temper code doesn't see it.
+
+```lua
+local temper = require("temper-core")
+
+---@class arithmetic.Operation
+---@field ordinal integer
+---@field name string
+---@field operatorText string
+
+---@class arithmetic.Operation.type: temper.Type
+---@field Plus arithmetic.Operation
+---@field Minus arithmetic.Operation
+---@field Times arithmetic.Operation
+---@field Divide arithmetic.Operation
+---@field values arithmetic.Operation[]
+local Operation = temper.type("arithmetic.Operation")
+
+---@param this arithmetic.Operation
+---@param ordinal integer
+---@param name string
+---@param operatorText string
+function Operation.constructor(this, ordinal, name, operatorText)
+  this.ordinal = ordinal
+  this.name = name
+  this.operatorText = operatorText
+end
+
+---@param ordinal integer
+---@return arithmetic.Operation
+function Operation.fromOrdinal(ordinal)
+  return Operation.values[ordinal + 1]  -- Ordinals are zero-based; Lua lists aren't.
+end
+
+---@param this arithmetic.Operation
+---@param x number
+---@param y number
+---@return number
+function Operation.methods.eval(this, x, y)
+  if this == Operation.Plus then
+    return x + y
+  elseif this == Operation.Minus then
+    return x - y
+  elseif this == Operation.Times then
+    return x * y
+  elseif this == Operation.Divide then
+    return x / y
+  else
+    error("panic")
+  end
+end
+
+---@param this arithmetic.Operation
+---@param that arithmetic.Operation
+---@return integer
+function Operation.methods.compareTo(this, that)
+  return this.ordinal - that.ordinal
+end
+
+---@param this arithmetic.Operation
+---@return string
+function Operation.methods.toString(this)
+  return this.name
+end
+
+Operation.values = {
+  Operation(0, "Plus", "+"),
+  Operation(1, "Minus", "-"),
+  Operation(2, "Times", "*"),
+  Operation(3, "Divide", "/"),
+}
+Operation.Plus = Operation.values[1]
+Operation.Minus = Operation.values[2]
+Operation.Times = Operation.values[3]
+Operation.Divide = Operation.values[4]
+```
+
+The final `else` of `eval` is the implicit `else -> panic();`.
+
+Lua's `<` and `tostring` would need `__lt` and `__tostring` metamethods, but every Temper instance shares one metatable in the runtime today.
+Giving enum members those would need the runtime to let a type add metamethods.
+Nothing stops Lua code from calling `Operation(4, …)`, either; that's the case for every Temper class in Lua.
+
+#### Python
+
+Python's `enum.Enum` fits, as long as we stay away from `IntEnum`, per Ben's warning.
+Each member's value is its ordinal, so `Operation(2)` is `Operation.Times`, Python's own lookup by value, and `list(Operation)` lists the members in order.
+The tuple after each member's name is passed to `__new__`, which keeps the ordinal as the value and the fields as attributes.
+
+Plain `Enum` doesn't support `<`, so `__lt__` and `functools.total_ordering` add it, by ordinal.
+Equality is `Enum`'s, which is identity.
+The `case _:` is the implicit `else -> panic();`; Python's `match` falls through silently otherwise, which would return `None` from `eval`.
+
+```python
+from enum import Enum as _Enum
+from functools import total_ordering as _total_ordering
+
+__all__ = ('Operation',)
+
+
+@_total_ordering
+class Operation(_Enum):
+    Plus = (0, '+')
+    Minus = (1, '-')
+    Times = (2, '*')
+    Divide = (3, '/')
+
+    _value_: int
+    operator_text: str
+
+    def __new__(cls, ordinal: int, operator_text: str) -> 'Operation':
+        member = object.__new__(cls)
+        member._value_ = ordinal
+        member.operator_text = operator_text
+        return member
+
+    @property
+    def ordinal(self, /) -> int:
+        return self._value_
+
+    def eval(self, x: float, y: float, /) -> float:
+        match self:
+            case Operation.Plus:
+                return x + y
+            case Operation.Minus:
+                return x - y
+            case Operation.Times:
+                return x * y
+            case Operation.Divide:
+                return x / y
+            case _:
+                raise BaseException('panic')
+
+    def __lt__(self, other: object, /) -> bool:
+        if not isinstance(other, Operation):
+            return NotImplemented
+        return self.ordinal < other.ordinal
+
+    def __str__(self, /) -> str:
+        return self.name
+```
+
+`Enum` already provides `name`, so it's the member's name as written.
+Writing the ordinals out, rather than using `enum.auto()`, keeps them visible and makes reordering show up in diffs.
+
+#### Rust
+
+Rust's enums with unit variants fit the ordinals exactly: deriving `PartialEq`, `Eq`, `PartialOrd`, and `Ord` compares in declaration order, `match` is checked for exhaustiveness, and `self as i32` is the ordinal.
+Fields can't go in the variants, since then they'd stop being unit variants, so they live in a table indexed by ordinal, `OperationStruct`, named as the Rust backend names a class's fields.
+The table's initialized lazily, as the backend does for other statics, since a field's value can be any Temper expression.
+
+Rust's enums are `Copy`, rather than the `Arc` handle other Temper classes get.
+That's safe since enums are `@imu` and their identity is their ordinal.
+
+```rust
+use std::sync::{Arc, OnceLock};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Operation {
+    Plus,
+    Minus,
+    Times,
+    Divide,
+}
+
+struct OperationStruct {
+    name: Arc<String>,
+    operator_text: Arc<String>,
+}
+
+static OPERATION__FIELDS: OnceLock<[OperationStruct; 4]> = OnceLock::new();
+
+impl Operation {
+    pub const VALUES: [Operation; 4] = [
+        Operation::Plus,
+        Operation::Minus,
+        Operation::Times,
+        Operation::Divide,
+    ];
+
+    pub fn from_ordinal(ordinal: i32) -> Option<Operation> {
+        usize::try_from(ordinal)
+            .ok()
+            .and_then(|i| Operation::VALUES.get(i).copied())
+    }
+
+    pub fn ordinal(self) -> i32 {
+        self as i32
+    }
+
+    fn fields(self) -> &'static OperationStruct {
+        let fields = OPERATION__FIELDS.get_or_init(|| {
+            let new = |name: &str, operator_text: &str| OperationStruct {
+                name: Arc::new(name.to_string()),
+                operator_text: Arc::new(operator_text.to_string()),
+            };
+            [
+                new("Plus", "+"),
+                new("Minus", "-"),
+                new("Times", "*"),
+                new("Divide", "/"),
+            ]
+        });
+        &fields[self as usize]
+    }
+
+    pub fn name(self) -> Arc<String> {
+        self.fields().name.clone()
+    }
+
+    pub fn operator_text(self) -> Arc<String> {
+        self.fields().operator_text.clone()
+    }
+
+    pub fn eval(self, x: f64, y: f64) -> f64 {
+        match self {
+            Operation::Plus => x + y,
+            Operation::Minus => x - y,
+            Operation::Times => x * y,
+            Operation::Divide => x / y,
+        }
+    }
+}
+
+impl std::fmt::Display for Operation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name())
+    }
+}
+```
+
+Generated code would also need the backend's `impl_any_value_trait!`, as other classes get, so an `Operation` can be an `AnyValue`.
 
 
 
 ## Open Issues
+
+### Looking up an ordinal that's out of range
+
+This is about the generated lookup, `Operation.fromOrdinal(7)`, not about `when`, which panics as above.
+An out-of-range ordinal there isn't a version mismatch; it's an `Int` from outside, such as a database column or a message, so it's input to validate rather than a bug.
+Should the lookup fail (a bubble, handled with `orelse`), or return `Operation?`?
+The translation sketches above use each host's natural behavior, which varies: Rust returns `None`, Lua returns `nil`, and the others throw.
 
 ### Bit fields
 
