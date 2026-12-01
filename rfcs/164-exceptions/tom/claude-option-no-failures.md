@@ -159,6 +159,35 @@ declared errors need: a contract the compiler recognizes, per-host
 error types, messages, and names. Under option 0, host APIs return the
 same result classes, nullables, and panics that Temper code sees.
 
+## Constructors
+
+Constructors don't return null: `new C(…)` always gives a `C`, which keeps
+typing, object literals, `@data` round-tripping, and spreads simple, and
+most hosts (Java, C#, JS, Python, C++) have no constructor that returns
+null anyway.
+
+- **Panic when the failure is a bug,** a precondition the caller could
+  have checked (a negative capacity).
+- **Otherwise, a static method returning `T?`,** with the constructor
+  private:
+
+  ```temper
+  export class Version {
+    private constructor(public major: Int, public minor: Int) {}
+    public static parse(text: String): Version? { … }
+  }
+  ```
+
+- **Named inputs:** only constructors take named properties (object
+  literals), so a factory with many inputs may take a small data-like
+  class instead, as `Version.of({ class: VersionParts, major: 1, minor: 2 })`.
+  `@factory` statics with named properties have been considered; not
+  part of this option.
+- **An error state on the object:** a constructed object could record
+  that something was wrong (a flag or a list of problems) and stay
+  usable, as a parser that collects diagnostics does. When that's
+  appropriate is open; see "Collect, don't stop" below.
+
 ## Collect, don't stop
 
 **Suggestion,** for parsing and validation under any option: return a

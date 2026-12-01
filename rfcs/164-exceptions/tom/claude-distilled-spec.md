@@ -120,8 +120,9 @@ backend.
   `error-generators`; `host-exceptions`' "A generator's step", "A panic
   in a generator's step", and "An await"; `declared-errors`' async
   section (handlers around an `await` and with one in their block) and
-  `error-jumps` (a generator yielding in and around a handler, not yet
-  on Rust or C++). `error-async` is the Open `Promise<T, E>` design's
+  `error-jumps` (a `catch` whose body leaves its loop, and generator and
+  `async` bodies that yield and await in and around handlers, nested,
+  and in loops), on every backend. `error-async` is the Open `Promise<T, E>` design's
   pending spec, run nowhere.
 
 ## Implementation notes
@@ -154,11 +155,13 @@ backend.
   `BaseException`, C# `Panic`, plain `Error`s and strings on JS and Lua);
   division by zero is checked, never a host's exception.
 - **Boundaries:** a generator literal wraps its body's declared errors
-  in `BrokenGenerator`: the interpreter at the generator, tmpl's pass
-  for Python, JS, Java, and Lua; C# can't `yield` inside a `catch` in a
-  loop, so its runtime adapter takes the declared types instead, and
-  Rust's and C++'s runtimes wrap them, as a handler there can't span a
-  state machine's jumps yet.
+  in `BrokenGenerator`: the interpreter at the generator, the frontend
+  for every target, as a `catch` around the body; no runtime wraps.
+  Where generators are state machines (tmpl's, for Rust, C++, Java, and
+  C#, whose iterators can't `yield` in a `catch`), each state records
+  the handler it's in, as an exception table, and its code that may
+  fail is in a handler of its own whose fallback goes to that
+  handler's state, its jumps after, so no handler's body jumps.
 - **Tests:** each target's own framework runs them, the interpreter
   too, natively, so no Temper code handles a test's errors.
 - **Handlers:** one whose body can't run is dropped by a shared lowering.

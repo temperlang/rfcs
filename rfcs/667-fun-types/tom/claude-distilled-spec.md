@@ -88,10 +88,17 @@ Tests don't exist yet; each rule names the tests it would need.
 
 ## Implementation notes
 
-- **Why nominal:** an implicit conversion between interfaces allocates
-  an adapter in Java and C#; an explicit one keeps the cost visible.
-  The study found two forwarding sites in all of core, std, and six
-  libraries, both into core, and both disappear with F3's names.
+- **Why nominal:**
+  - **Clarity and brevity:** a structural type such as
+    `fn (String, Int, Boolean): List<Token>?` can be obscure where a name
+    (`Tokenizer`) is short and says what the function is for. Type
+    aliases could name structural types too, but named-only makes naming
+    the expected, ordinary way.
+  - **Visible costs:** an implicit conversion between interfaces
+    allocates an adapter in Java and C#; an explicit one keeps the cost
+    visible. The study found two forwarding sites in all of core, std,
+    and six libraries, both into core, and both disappear with F3's
+    names.
 - **Signatures stay internal:** the compiler keeps a structural
   signature type for declared functions and methods (call checking,
   overloads, generic solving), as Java's compiler has method types
