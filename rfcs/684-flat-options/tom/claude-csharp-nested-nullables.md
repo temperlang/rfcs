@@ -33,3 +33,23 @@ host where a type parameter's `T?` is hard to spell. Suggestions only.
   If this RFC's kinds of type formals keep nullable bindings away from
   type parameters used nullably (`T?` where `T` may itself be nullable),
   C# needs `Optional` far less often.
+
+## A generic adapter over nullables (found 2026-12-01)
+
+Generic code that passes a nullable type argument through an interface
+meets the same split. A JSON adapter for a list of nullable integers is
+`ListJsonAdapter<T>` given an `OrNullJsonAdapter<Int>`: generic code sees
+the element type as `T?`, which C# writes `Optional<T>` so it can hold a
+null value type, while the concrete type is `int?`. C# can't make
+`IJsonAdapter<Optional<int>>` and `IJsonAdapter<int?>` the same type, and
+invariant interfaces don't convert, so the generated C# doesn't compile.
+Kotlin's C# backend has the same limit.
+
+The two general answers are this note's: write every nullable type
+argument as `Optional<X>` in C# (consistent, since `Optional` exists for
+nullables in generics, but host signatures show `Optional<int>` where
+`int?` is idiomatic, with conversions at the boundary between generic
+and concrete code), or keep nullable bindings away from type parameters
+used nullably, as this RFC's kinds of type formals would. Either way it's
+a question for this RFC, not for any one library or error-handling
+design.

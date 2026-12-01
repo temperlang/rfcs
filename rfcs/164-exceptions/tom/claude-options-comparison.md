@@ -9,6 +9,18 @@ of the temper repo, from the same common ground: `error-custom-kinds`
 [spec](claude-option-zero-spec.md)). This page compares them; it
 doesn't pick one.
 
+## In short
+
+| | Declared errors | Option 0 |
+|---|---|---|
+| A failure says why | yes: a typed error with `message` and `cause` | no: `null`, unless a library defines a result type |
+| Where it went wrong | host stack trace from the `throw` on Python, Java, C#, JS, Lua (Rust and C++ `Result`/`Expected`: none yet) | none for absence; panics alone carry traces |
+| Callers must handle | what's declared (`throws E`), checked by the compiler | nothing forces a check beyond the type `T?` |
+| Host APIs | exceptions or `Result`/`Expected`, typed per library | nullable returns everywhere |
+| Language and compiler | more: `throws`, `orelse`, `catch`, error parameters, joins; about +7,900 compiler lines | less: about −2,900 compiler lines |
+| Generated size (std) | larger: about +1% (Python) to +8% (Rust) | smaller: about −2% to −5% |
+| Bugs | panic, never caught | panic, never caught |
+
 ## The two options
 
 **Declared errors.** A function says what it may fail with, `throws E`,
