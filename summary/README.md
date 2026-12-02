@@ -7,5 +7,5 @@ Copy the most recent one, run a script like the below to find missing RFCs, chec
 Running this from the parent directory will check for missing RFCs by comparing the contents of the rfcs directory to the link targets specified in a summary file.  Replace 2-Dec-2026 with yours.
 
 ```sh
-diff <(la rfcs/ | grep -v README.md | sort | perl -pe 's/\/$//') <(perl -ne 'print "$2\n" if m/^\[(\d+)]: \.\.\/rfcs\/(.*?)(?:\/(?:README.md)?)?$/' summary/2-Dec-2026.md | sort)
+diff <(ls rfcs/ | grep -v README.md | sort | perl -pe 's/\/$//') <(perl -ne 'print "$2\n" if m/^\[(\d+)]: \.\.\/rfcs\/(.*?)(?:\/(?:README.md)?)?$/' summary/2-Dec-2026.md | sort)
 ```
