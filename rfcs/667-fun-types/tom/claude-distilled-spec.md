@@ -14,8 +14,9 @@ Tests don't exist yet; each rule names the tests it would need.
 
 - **F1. Function types are named.** A function type is a `@fun
   interface`: one `apply` method, type parameters only on the interface,
-  no supertype but `AnyValue`, no properties or statics, and no `is` or
-  `as` on it. Bare `fn (A): R` types are removed from the language.
+  no supertype but `AnyValue`, no properties or statics, no `is` or
+  `as` on it, and nothing extends it (hosts' function types have no
+  subtypes). Bare `fn (A): R` types are removed from the language.
   `@fun interface Name<T>(x: T): R;` is sugar for the full interface
   form. *Tests:* each restriction rejected with its message; `fn (A): R`
   in a type position rejected with a hint to name it.
@@ -44,18 +45,21 @@ Tests don't exist yet; each rule names the tests it would need.
 - **F5. Literals and references take their target's type.** A function
   literal, or a reference to a declared function or method, becomes the
   fun interface wanted where it's written: an argument, a typed `let`,
-  a return, a property. It must fit that interface's `apply` (parameter
-  and result types, and errors no wider than its `E`). With no target
+  a return, a property. It must fit that interface's `apply` soundly:
+  each parameter at least as wide as `apply`'s, the result at most as
+  wide, and errors no wider than its `E`, so `fn (String): Boolean`
+  doesn't fit an `apply` taking `AnyValue`, though the reverse does. With no target
   (`let f = fn (x: Int) { x + 1 }`) it's an error suggesting a type,
   scripts and tutorials included, as in Java and C#. *Tests:* each target position; a misfit literal; the untargeted
   error.
-- **F6. Converting is explicit.** `new Mapper(key)` makes a `Mapper` from
-  any function value whose `apply` fits, as F5 would for a literal. It's
-  the only way between names (`new`, though `Mapper` is an interface,
-  since it makes a new value), and visibly may allocate; a literal or
-  trailing block covers anything fancier. *Tests:*
-  conversion between two same-shape names; one that doesn't fit; the
-  result is a new value of the target type.
+- **F6. Converting is explicit.** `Mapper(key)` makes a `Mapper` from
+  any function value whose `apply` fits, as F5 would for a literal, as
+  Go converts with `T(x)`. It's the only way between names, and visibly
+  may allocate, though it may give back the same value where hosts
+  share one type; `new Mapper(key)` is an error suggesting it. A literal
+  or trailing block covers anything fancier. *Tests:* conversion between
+  two same-shape names; one that doesn't fit; `new` rejected with the
+  suggestion.
 - **F7. No variance.** Fun interfaces are invariant like every other
   type; F5 and F6 already accept any function that fits, so
   "a `Mapper<Animal, …>` where a `Mapper<Cat, …>` is wanted" is a

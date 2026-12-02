@@ -53,3 +53,26 @@ and concrete code), or keep nullable bindings away from type parameters
 used nullably, as this RFC's kinds of type formals would. Either way it's
 a question for this RFC, not for any one library or error-handling
 design.
+
+## Only value types split (2026-12-02)
+
+The split above only happens for value types: with `T = string`, an
+unconstrained `T?` is already `string?`, so generic and concrete code
+agree. Kinds of type formals don't remove it either: `f<T>(): List<T?>`
+with `T = Int` stays legal under any kinds rule, since `T` itself isn't
+nullable.
+
+So the sound rule is the first answer, narrowed: **a nullable type
+argument whose C# type is a value type** (Temper's `Int`, `Float64`,
+`Boolean`, and the like) **is `Optional<X>` everywhere,** in generic and
+concrete code alike; every other nullable stays C#'s plain `X?`. Lists
+never change type between paths, and host signatures show `Optional`
+only for nullable value types inside generics
+(`IReadOnlyList<Optional<int>>`); a plain `int?` parameter or result
+stays `int?`. Kinds of type formals still help with nested nullability
+(`T?` where `T` is itself nullable).
+
+**DotNext's `Optional<T>`** (from the dotNext library) was considered and
+doesn't help: it would replace Temper's wrapper with another, still not
+C#'s `int?`, adds a third state (undefined) Temper doesn't have, and
+would add a large dependency to the C# runtime.

@@ -253,8 +253,13 @@ CLI's tests (`crates/tempest/tests/cli.rs`).
 - **S16. No `Bubble`.** `Bubble`, `bubble()`, and `throws Bubble` are
   undeclared names, each saying how to migrate (an error type, `null`,
   or `panic()`). `try x` is `x` for now; `try` and `catch` are reserved.
+  `try` binds tighter than `orelse` and `catch`, so one that is their
+  left operand, as `try f() orelse 0`, covers nothing that propagates:
+  an error in every library, decided from syntax, so a callee's errors
+  never change it (`try (f() orelse g())` covers the fallback).
   *Tests:* "Bubble and bubble() are gone, with a message on how to
-  migrate".
+  migrate"; "a try right before orelse or catch covers nothing that
+  propagates".
 
 ## Implementation notes
 
