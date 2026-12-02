@@ -1,12 +1,11 @@
-(Based on the template for Golang's [design doc TEMPLATE.md](https://github.com/golang/proposal/blob/master/design/TEMPLATE.md), part of [Golang's change proposal process](https://github.com/golang/proposal/blob/master/README.md))
-
 # Proposal: `temper fmt`
 
-Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
+Author(s): Tom P., written by Claude Code (Claude Opus 5.5) with manual edits
+and review.
 
 Last updated: 2026-12-01
 
-Status: Draft
+Status: Ready for review
 
 Discussion at https://github.com/temperlang/temper/issues/681.
 Implemented in [#692](https://github.com/temperlang/temper/pull/692).
@@ -33,7 +32,9 @@ detail and examples.
   real changes, and makes code by people and by AI look alike (`gofmt`,
   `rustfmt`, Black).
 - Temper libraries are read by people from many languages, and the
-  generated code in seven backends is already consistently laid out.
+  generated code in seven backends is already consistently laid out
+  (although we don't currently always guarantee alignment to specific
+  backend formatters).
 - Formatters come in two families:
   - **Width-driven** (Black, Prettier, rustfmt): break lines to fit a
     width. Lines churn when names change length, and the width needs
@@ -42,13 +43,15 @@ detail and examples.
     indentation. Small diffs; long lines are the author's to fix.
 - This proposal is layout-keeping, borrowing one idea from the other
   family: list layout chosen by the author's line break and trailing
-  comma.
+  comma. (We could change to width-driven in a future RFC if wanted,
+  but rules defined here would still be used then.)
 
 ## Specification
 
-Each rule names its golden cases in the compiler's
-`crates/temper-syntax/tests/fmt/` (`rules`, `fmt`, `lines`,
-`blank-lines`, `lists`, `comments`, `off`, `edges`), by file.
+The rules below stand on their own; each also names the golden cases
+that pin it, in the compiler's `crates/temper-syntax/tests/fmt/`
+(`rules`, `fmt`, `lines`, `blank-lines`, `lists`, `comments`, `off`,
+`edges`), by file.
 
 ### Meaning
 
@@ -102,12 +105,21 @@ let p = { x: 1, y: 2 };             // after
 | None before, one after | `;`, `,`, `:` (label), `:` (type) |
 | As written (a run of spaces and tabs becomes one) | `;;;`, `;;`, `:` (marker), `given`, `return`, `throw`, `yield`, `of`, `case`, `orelse`, `extends`, `implements`, `forbids`, `supports`, `throws`, `in`, `instanceof`, `is`, `as`, `await`, `new` |
 
+The table is rendered from the parser's own operator table, and a test
+keeps the user docs' copy in step, so it lists every operator. `;;` is
+vestigial (an old block-lambda separator) and is being removed from the
+language separately; until then it keeps its spacing as written.
+
 ### Lines
 
 - **S3. Line breaks are the author's,** except in blocks (S5) and
   lists (S6); code inside a string's `${ }` keeps its line breaks too.
-  Blank lines stay, but at most one in a row (at a `.temper.md` code
-  block's start and end too), and none at the start of a file.
+  Blank lines stay, with three exceptions:
+  - a run of blank lines becomes one (at a `.temper.md` code block's
+    start and end too);
+  - none at the start of a file;
+  - none between a hugged list's items (S6).
+
   *Tests:* `blank-lines`, `lines`, `fmt`, `rules`.
 - **S4. Indentation:** a line that opens brackets indents their
   contents two spaces from itself, however many it opens; a line
@@ -120,7 +132,8 @@ let p = { x: 1, y: 2 };             // after
   continued header or condition stands apart from the body after it.
   A header with no body, a block lambda's (`{ x =>`), and one whose `{`
   starts a line of its own (the break ends the header) continue by two.
-  Indentation grows two spaces per bracket level, up to 256 levels.
+  Indentation grows two spaces per bracket level, up to 256 levels,
+  so output stays linear in the input however deep the nesting.
   *Tests:* `fmt`, `lines`.
 
 ```temper
@@ -202,19 +215,25 @@ let g(): Int { do {
   | a trailing comma, the items on one line | one item per line |
   | a trailing comma, the items over several lines | its line breaks as written |
 
-  `fmt` never adds or removes a comma, and keeps an empty list's line
-  break (`f(,)` has one empty item per line); blank lines around a
-  hugged list's items stay, those between items go. An item may span lines, and a
-  list's line breaks are only those around its commas and brackets:
-  unless the list keeps its line breaks, the next item starts where one
-  ends, and a comma starting a line joins the item before it. A list
-  keeps its line breaks when moving one could change meaning or isn't
-  the formatter's (a comment, a `// fmt: off` region, or prose between
-  items, an item that must end its line, a list in a string). What kind
-  of items they are (calls, numbers, literals) never matters: a table,
-  written over several lines with a trailing comma, keeps its rows, even
-  with a miscounted one; nothing counts items per line. *Tests:*
-  `lists`.
+  Also:
+  - `fmt` never adds or removes a comma, and keeps an empty list's line
+    break.
+  - Blank lines around a hugged list's items stay; those between items
+    go.
+  - An item may span lines; a list's line breaks are only those around
+    its commas and brackets. Unless the list keeps its line breaks, the
+    next item starts where one ends, and a comma starting a line joins
+    the item before it.
+  - A list keeps its line breaks where moving one could change meaning
+    or isn't the formatter's to move: a comment, a `// fmt: off` region,
+    or prose between items, an item that must end its line, or a list
+    in a string.
+  - What kind of items they are (calls, numbers, literals) never
+    matters: a table written over several lines with a trailing comma
+    keeps its rows, even with a miscounted one; nothing counts items per
+    line.
+
+  *Tests:* `lists`.
 
 ```temper
 f(a,
@@ -251,7 +270,8 @@ let codes = [
   - **Text stays:** comments' text, strings (`\u{ }` runs included), and
     `.temper.md` prose. Outside strings, trailing spaces and tabs go,
     and a file ends with one line break (a file of only space becomes
-    empty).
+    empty). A `\u{ }` escape is part of its string's token, so its
+    inner spacing stays too (normalizing it is in Future options).
   - **Multi-quoted strings' margins** are indentation, never content:
     they go under a `"""` (or its tag, `q"""`) that starts its line,
     else one step past the line. A `:` line opening a block indents the
@@ -261,22 +281,25 @@ let codes = [
 
   *Tests:* `fmt`, `rules`, `comments`.
 - **S8. Comments move with the code; doc comments' framing is fmt's.**
-  Comment text is never touched. A comment on its own line indents like
-  the line of code after it (before a close bracket, like the bracket's
-  contents). A block comment over several lines moves as a unit, every
-  line by as much as its start moves, whether it starts its line or
-  follows code, keeping its layout; it stays where it is unless its
-  lines share exactly what's before it on its first line (code counting
-  as spaces), as far as it moves left, and the rest of that is spaces.
-  A doc comment over several lines, `/** ... */`, gets the usual frame:
-  its star gutter one column past the `/`, inserted where missing
-  (` * `, a bare ` *` on blank lines). Text after a gutter star
-  is kept as written; lines without one keep their text after the
-  doc's common indentation, read no further than two columns past the
-  gutter, so the doc's text, relative indentation included, is
-  unchanged. A `*` indented more than a line without one is a bullet,
-  part of the text. A doc comment on one line stays. *Tests:*
-  `comments`, `rules`, `fmt`.
+  Comment text is never touched.
+  - A comment on its own line indents like the line of code after it
+    (before a close bracket, like the bracket's contents).
+  - A block comment over several lines moves as a unit, every line by
+    as much as its start moves, whether it starts its line or follows
+    code, keeping its layout. Moving left, it stays where it is unless
+    its later lines share exactly what's before it on its first line
+    (code counting as spaces), as far as it moves, and that is spaces.
+  - A doc comment over several lines, `/** ... */`, gets the usual
+    frame: its star gutter one column past the `/`, inserted where
+    missing (` * `, a bare ` *` on blank lines). Text after a gutter
+    star stays as written; lines without one keep their text after the
+    doc's common indentation, read no further than two columns past the
+    gutter, so the doc's text, relative indentation included, is
+    unchanged. A `*` indented more than a line without one is a bullet,
+    part of the text.
+  - A doc comment on one line stays.
+
+  *Tests:* `comments`, `rules`, `fmt`.
 
 ```temper
     /**
@@ -403,10 +426,12 @@ Worked out while building it, on
   exceptions. Kept line breaks mean diffs show only the author's changes.
   Cost: long lines stay until the author breaks them.
 - **Author-chosen list layouts:** two signals people already use, so
-  `fmt` makes habits consistent instead of imposing new ones. The
-  trailing comma is Black's (and Ruff's) magic trailing comma; the line
-  break after the open bracket is Prettier's signal for keeping an
-  object literal expanded.
+  `fmt` makes habits consistent instead of imposing new ones, and they
+  work from any editor: add a trailing comma to a one-line list to put
+  its items one per line, or remove it to rejoin them, with no editor
+  command needed. The trailing comma is Black's (and Ruff's) magic
+  trailing comma; the line break after the open bracket is Prettier's
+  signal for keeping an object literal expanded.
 - **Four-space continuations** keep a continued header or condition
   apart from its two-space body.
 - **Spacing in the operator table:** a new operator is spaced with no
@@ -415,9 +440,9 @@ Worked out while building it, on
 - **Safety over completeness:** refuse rather than risk a wrong rewrite,
   and keep in place what can't move safely, such as a block comment
   whose lines can't all move left together.
-- **Speed:** one file's parse only (no typing or imports), so format on
-  save is instant; all of std formats in under a tenth of a second,
-  process start included.
+- **Speed:** one file's parse only (no typing or imports), in time
+  linear in the input, so formatting on save is instant in practice; a
+  test checks the linear growth.
 
 **Measured impact:** over the compiler's repository as it was before
 `fmt` (core and std, tests, and the docs' examples) and six libraries,
@@ -439,16 +464,29 @@ about 82,000 lines of Temper, about 1% of lines change (883). By kind:
   these rules then changed 548, mostly by splitting long data tables,
   and every break it adds must respect semicolon insertion. Left for a
   separate RFC (Future options).
-- **Four spaces keyed on `if`, `while`, `for`:** those are ordinary
-  calls in Temper. Four in any `( )` whose contents start on its line
-  covers their conditions without naming them.
+- **Four-space continuations only for `if`, `while`, and `for`
+  conditions,** recognized by name: in Temper those are ordinary calls
+  with trailing blocks, not keywords, so a rule naming them would be a
+  special case. Instead S4 gives four spaces to any `( )` whose contents
+  start on the `(` line, which covers their conditions, and any other
+  call's, without naming them.
 - **Detecting tables automatically** (rows with the same number of
   items) and aligning their columns: too clever, as one miscounted row
   silently changes the layout, and alignment churns diffs. An opt-in
   marker is in Future options.
-- **Sorting imports:** left out; order may become significant.
-- **Reprinting from the syntax tree:** loses comments and layout the
-  tree doesn't keep.
+- **Sorting imports:** left out. Imports can appear anywhere in code,
+  and moving them would be the formatter's only reordering of code; it
+  keeps the author's order.
+- **Reprinting code from a tree,** the usual design: Prettier and
+  rustfmt print from an abstract syntax tree, reattaching comments by
+  position, and formatters built on a lossless concrete syntax tree
+  (Roslyn's, rust-analyzer's) keep every token, space, and comment in
+  the tree itself. Temper's parser builds neither: its parse tree is
+  abstract, without comments or the author's line breaks, and there is
+  no lossless tree. So `fmt` lays out the existing tokens, using the
+  parse tree only for structure (where lists, headers, and statements
+  begin and end), which keeps comments and line breaks by construction
+  without a new tree type.
 - **Options** (indent, width): every option splits an ecosystem's style.
 
 ### Answers to review questions (Mike)
@@ -456,11 +494,11 @@ about 82,000 lines of Temper, about 1% of lines change (883). By kind:
 | Question | Answer |
 |---|---|
 | Honor `.editorconfig`, even in an ancestor? | No: there are no options for it to set. Line endings already follow the file, and files are always UTF-8. |
-| Long-line wrapping? | No (see "No width"); a width-driven engine was tried and dropped. |
+| Long-line wrapping? | Not in this RFC (see "No width"); a width-driven engine was tried and dropped here, and a future RFC can revisit it. |
 | `<` spacing and lexing? | Space before `<` always stays as written. |
 | Re-lex to check for no changes? | Yes, and more: tokens, comments, and parse tree are compared before writing. |
 | A mode that fails when formatting isn't a no-op? | `--check`, used in this repository's CI. |
-| Format only a diff's changed lines? | Not on the command line. The language server formats ranges. Open issue below. |
+| Format only a diff's changed lines? | Not on the command line. The language server formats ranges; see Future options. |
 
 ## Compatibility
 
@@ -470,7 +508,8 @@ about 82,000 lines of Temper, about 1% of lines change (883). By kind:
 - Adopting it is one formatting commit per repository. The compiler's
   repository formats its Temper sources, docs' examples, and tests, and
   checks them in CI (`.git-blame-ignore-revs` can hide that commit from
-  blame).
+  blame). `temper fmt` with no path formats the current directory
+  recursively, so a workspace is one command.
 - Output may change between Temper versions until 1.0 as rules are
   refined, as with any formatter; `--check` in CI shows when.
 
@@ -502,21 +541,20 @@ about 82,000 lines of Temper, about 1% of lines change (883). By kind:
 
 ## Future options
 
-Not open in this RFC, but possible later:
+Not in this RFC, but possible in later ones:
 
-- **Line widths and wrapping:** for consideration in a future pre-1.0
-  RFC. This RFC keeps the author's line breaks (see "No width").
+- **Line widths and wrapping,** for a future pre-1.0 RFC. This RFC keeps
+  the author's line breaks (see "No width").
 - **Opt-in column alignment for tables,** between a marker pair such
   as `// fmt: columns on` and `// fmt: columns off`. Backward
   compatible, since only marked regions change, and it avoids automatic
-  alignment's diff churn; for now `// fmt: off` keeps aligned columns.
-
-## Open issues
-
+  alignment's diff churn; for now `// fmt: off` keeps hand-aligned
+  columns.
 - **Formatting only changed lines** (Mike): a `--diff` mode for PRs.
   Leaning no: `fmt` is fast enough to run on whole files, and `--check`
-  keeps them formatted; open if the team wants it for large monorepos.
-- **Markdown prose** in `.temper.md` stays as written; whether `fmt`
-  should call a Markdown formatter is open.
-- **Doc-comment framing** beyond the gutter (one-line vs multi-line,
-  `/**` and `*/` on lines of their own, removing stars).
+  keeps them formatted; worth it only for very large repositories.
+- **Markdown prose** in `.temper.md` stays as written; calling a
+  Markdown formatter could come later.
+- **Doc-comment framing** beyond the gutter: one-line versus multi-line,
+  `/**` and `*/` on lines of their own, removing stars.
+- **Spacing inside `\u{ }` escapes,** kept as written today (S7).
