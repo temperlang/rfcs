@@ -134,9 +134,14 @@ These are real values, so it's a fair debate; given how much Temper's
 libraries lean on correctness and security, the evidence from the
 migrations favors declared errors.
 
-## Still to try
+## Tried since
 
-- **Required `try`** on declared errors: measure the libraries with and
-  without it, to judge whether visible propagation points read better.
-- **A trailing `?`** on option 0, measured on the same libraries.
-- **`_ = f()` versus `ignore(f())`** for checked results.
+- **Required `try`** on declared errors: 468 marks across the six
+  libraries, 351 in Wherewith's parser. Wrapping dense bodies in
+  `try do { … }` takes Wherewith to 112. A whole-body `try do` says what
+  `throws` already says, so per-call marks matter in sparse code; with
+  `try do`, required `try` is precise by default and coarse by choice.
+  The real choice is required or no `try` at all (optional marks tell
+  a reader nothing). **Tom leans required,** for that escape hatch.
+- **A trailing `?`** on option 0: 173 sites, identical output.
+- **`_ = f()`** as `ignore(f())`: 20 library sites, identical output.
