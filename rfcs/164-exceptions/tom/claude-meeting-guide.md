@@ -14,7 +14,7 @@ backends, and all six showcase libraries:
 |---|---|---|
 | Idea | A function says what it may fail with (`throws E`); callers handle (`orelse`, `catch`) or declare | No failures: what may be missing is `T?`; bugs panic |
 | Spec | [claude-distilled-spec.md](claude-distilled-spec.md) | [claude-option-zero-spec.md](claude-option-zero-spec.md) |
-| Compiler | [`error-custom-kinds`](https://github.com/temperlang/temper/compare/9672d646...7aaebb19) | [`error-option-zero`](https://github.com/temperlang/temper/compare/9672d646...181f1d53) |
+| Compiler | [`error-custom-kinds`](https://github.com/temperlang/temper/compare/9672d646...5cc60393) | [`error-option-zero`](https://github.com/temperlang/temper/compare/9672d646...48b9c46b) |
 
 Both share the "common ground": bugs (division by zero, a failed cast,
 an index out of range) panic, and no handler ever catches a panic or a
@@ -49,14 +49,14 @@ in [the comparison](claude-options-comparison.md#what-host-code-sees).
 Each library migrated both ways; tests pass on all seven backends either
 way. Diffs against each library's `main`:
 
-| Library | Declared errors | Option 0 |
-|---|---|---|
-| Ordable | [diff](https://github.com/temperlang/ordable/compare/bcba637...56cca74) | [diff](https://github.com/temperlang/ordable/compare/bcba637...9adb6bc) |
-| Chromarite | [diff](https://github.com/temperlang/chromarite/compare/a529ffd...299e15a) | [diff](https://github.com/temperlang/chromarite/compare/a529ffd...aee3b2c) |
-| Hrefine | [diff](https://github.com/temperlang/hrefine/compare/deeb920...b9f59f1) | [diff](https://github.com/temperlang/hrefine/compare/deeb920...1a46dc9) |
-| Wherewith | [diff](https://github.com/temperlang/wherewith/compare/7bc14fc...b2bd41d) | [diff](https://github.com/temperlang/wherewith/compare/7bc14fc...580f30a) |
-| Argmas | [diff](https://github.com/temperlang/argmas/compare/670f98b...c368383) | [diff](https://github.com/temperlang/argmas/compare/670f98b...206b1b4) |
-| Kelpto | [diff](https://github.com/temperlang/kelpto/compare/4fc8413...8b76c07) | [diff](https://github.com/temperlang/kelpto/compare/4fc8413...1ca5f8f) |
+| Library | Declared errors | Option 0 | Required `try` (on declared) |
+|---|---|---|---|
+| Ordable | [diff](https://github.com/temperlang/ordable/compare/bcba637...56cca74) | [diff](https://github.com/temperlang/ordable/compare/bcba637...9adb6bc) | [diff](https://github.com/temperlang/ordable/compare/56cca74...ad9a9ad) |
+| Chromarite | [diff](https://github.com/temperlang/chromarite/compare/a529ffd...299e15a) | [diff](https://github.com/temperlang/chromarite/compare/a529ffd...aee3b2c) | [diff](https://github.com/temperlang/chromarite/compare/299e15a...c233338) |
+| Hrefine | [diff](https://github.com/temperlang/hrefine/compare/deeb920...b9f59f1) | [diff](https://github.com/temperlang/hrefine/compare/deeb920...1a46dc9) | [diff](https://github.com/temperlang/hrefine/compare/b9f59f1...7db51da) |
+| Wherewith | [diff](https://github.com/temperlang/wherewith/compare/7bc14fc...b2bd41d) | [diff](https://github.com/temperlang/wherewith/compare/7bc14fc...580f30a) | [diff](https://github.com/temperlang/wherewith/compare/b2bd41d...0a1619f) |
+| Argmas | [diff](https://github.com/temperlang/argmas/compare/670f98b...c368383) | [diff](https://github.com/temperlang/argmas/compare/670f98b...206b1b4) | [diff](https://github.com/temperlang/argmas/compare/c368383...582dc53) |
+| Kelpto | [diff](https://github.com/temperlang/kelpto/compare/4fc8413...8b76c07) | [diff](https://github.com/temperlang/kelpto/compare/4fc8413...1ca5f8f) | [diff](https://github.com/temperlang/kelpto/compare/8b76c07...fecb156) |
 
 (The declared-errors diffs include today's merge of each library's
 `main`; the option 0 diffs include its checked-results and trailing-`?`
@@ -118,14 +118,15 @@ worth what it buys?
   `try` block with no new syntax, coarse and a little ugly, which keeps
   it an escape hatch. (It only propagates: a function that throws its
   own error type still wraps others' with `catch (e) { throw new … }`.)
-  Library diffs: on each library's
-  `error-custom-kinds-try` branch. Details in
+  Library diffs: the last column of the table in section 3. Details in
   [the comparison](claude-options-comparison.md#declared-errors-with-required-try-measured).
 - **Checked results** (option 0): described above.
 - **Trailing `?`** (option 0): 173 sites rewritten, identical generated
   code; `a?.b` stays null-chaining, `a?.b?` and `(a?).b` propagate then
   access.
-- **Next, not yet measured:** `_ = f();` instead of `ignore(f());`.
+- **`_ = f();`** (option 0) as the same as `ignore(f());`: 20 library
+  sites, 4 characters shorter each, identical generated code. `_`
+  becomes reserved: reading or declaring it is an error.
 
 **Question:** if declared errors, require `try` or keep it optional?
 (Not a per-library switch long term: that's two dialects.)
