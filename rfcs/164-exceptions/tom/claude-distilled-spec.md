@@ -345,6 +345,9 @@ CLI's tests (`crates/tempest/tests/cli.rs`).
   (Java's `NoSuchElementException`, C#'s `KeyNotFoundException` for
   `MissingKey`).
 - `rethrows` as sugar for passing on a callback's error.
-- `try` as a required propagation marker (today `try x` is `x`).
+- `try` as a required propagation marker (today `try x` is `x`):
+  measured with an opt-in mode; `try do { … }` marks a whole block's
+  propagating calls at once, though not those in function literals
+  inside. Either required or removed, not optional.
 - std regex's `RegexNode.replace` as a generic extension, so its
   callbacks may fail too.

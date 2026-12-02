@@ -25,16 +25,45 @@ Plus three experiments measured on the same libraries: required `try`
 
 ## 2. The same code, both ways
 
+Each does the same four things: declare, propagate, fall back, and
+handle.
+
 ```temper
 // Declared errors
 export let parse(text: String): Color throws InvalidColor { … }
-let c = Color.parse(text) orelse defaultColor;
-let c = Color.parse(text) catch (e) { log(e.message); defaultColor };
 
+let load(text: String): Color throws InvalidColor {
+  let c = Color.parse(text);          // propagate: InvalidColor goes up
+  …
+}
+let a = Color.parse(text) orelse defaultColor;                         // fall back
+let b = Color.parse(text) catch (e) { log(e.message); defaultColor };  // handle, with a reason
+```
+
+```temper
 // Option 0
 export let parse(text: String): Color? { … }
-let c = Color.parse(text) ?? defaultColor;
-let c = Color.parse(text)?;          // return null from here if it failed
+
+let load(text: String): Color? {
+  let c = Color.parse(text)?;         // propagate: return null
+  …
+}
+let a = Color.parse(text) ?? defaultColor;                             // fall back
+let b = Color.parse(text) ?? do { log("bad color"); defaultColor };    // handle, no reason to give
+```
+
+With required `try`, declared errors mark the propagating call, much as
+option 0's `?` does; handled calls need no mark:
+
+```temper
+let load(text: String): Color throws InvalidColor {
+  let c = try Color.parse(text);      // propagate, visibly
+  let d = try do {                    // one mark for a block whose
+    let base = Color.parse(text);     // calls all propagate
+    base.mix(Color.parse(other))
+  };
+  …
+}
 ```
 
 Hosts see, for `parse`: declared errors give Python and Java an
@@ -116,8 +145,17 @@ worth what it buys?
   author can write one `try do { … }` around a function body: `try`
   covers the expression to its right and `do { … }` is one, so it's a
   `try` block with no new syntax, coarse and a little ugly, which keeps
-  it an escape hatch. (It only propagates: a function that throws its
-  own error type still wraps others' with `catch (e) { throw new … }`.)
+  it an escape hatch. Tried on Wherewith: 44 dense functions wrapped
+  this way take its 351 `try`s down to 112. It covers nested blocks and
+  loops, but not function literals inside, whose calls may run later.
+  (It only propagates: a function that throws its own error type still
+  wraps others' with `catch (e) { throw new … }`.)
+
+  What this shows: a whole-body `try do` says what the signature's
+  `throws` already says, so per-call marks earn their keep in sparse
+  code, where a reader wouldn't guess which call fails. Required `try`
+  with `try do` gives both: precise by default, coarse by choice. Leaving
+  `try` out entirely gives only coarse.
   Library diffs: the last column of the table in section 3. Details in
   [the comparison](claude-options-comparison.md#declared-errors-with-required-try-measured).
 - **Checked results** (option 0): described above.
@@ -128,15 +166,17 @@ worth what it buys?
   sites, 4 characters shorter each, identical generated code. `_`
   becomes reserved: reading or declaring it is an error.
 
-**Question:** if declared errors, require `try` or keep it optional?
-(Not a per-library switch long term: that's two dialects.)
+**Question:** if declared errors, required `try` (with `try do` for
+dense code), or no `try` at all? Optional `try` isn't on the table: a
+mark that may or may not be there tells a reader nothing. Tom leans
+required, for the escape hatch.
 
 ## 6. The decision
 
 The candidates, in Claude's ranking (reasoning in
 [claude-retrospective.md](claude-retrospective.md)):
 
-1. **Declared errors**, probably with required `try`: the compiler
+1. **Declared errors**, with required `try` and `try do`: the compiler
    prevents silent drops, and failures carry reasons.
 2. **Common ground alone** (`Bubble` kept, demoted): handle-or-declare
    with one opaque failure. The smallest language that still prevents
@@ -154,7 +194,7 @@ mistake there too.
 **Questions to settle today:**
 
 1. Declared errors, common ground, or option 0?
-2. If declared errors: required `try`?
+2. If declared errors: required `try`, or no `try` at all?
 3. Whichever wins: checked results on `main` as their own PR (likely
    wanted either way), and `_ =` versus `ignore`?
 4. What happens to the other branch: archived, with its lessons

@@ -275,7 +275,14 @@ about one `try` per statement. One `try` covers two failing calls only
 3% of the time. Where that density is noise, `try do { … }` around a
 body marks it once (no new syntax: `try` covers the expression to its
 right, and `do { … }` is one); it only propagates, so errors of another
-type still need `catch (e) { throw new … }` to become the function's own. Compare option 0's hand propagation in the same parser:
+type still need `catch (e) { throw new … }` to become the function's own.
+Tried on Wherewith, 44 dense functions wrapped this way take 351 `try`s
+to 112; function literals inside still mark their own calls, since they
+may run later. A whole-body `try do` repeats what the signature's
+`throws` says, so the marks carry information mainly in sparse code;
+required `try` plus `try do` lets an author choose precise or coarse,
+where no `try` at all would be coarse everywhere. Compare option 0's
+hand propagation in the same parser:
 about 330 `?? return null`, `|| return null`, and `|| return false`.
 
 ## Questions for the team
