@@ -20,7 +20,7 @@ doesn't pick one.
 | Propagation | implicit | by hand: `?? return null`, `\|\| return false` (about 330 sites in one SQL library) |
 | Host APIs | exceptions or `Result`/`Expected`, typed per library | nullable returns everywhere |
 | Language and compiler | more: `throws`, `orelse`, `catch`, error parameters, joins; about +7,900 compiler lines | less: about −2,900 compiler lines |
-| Generated size, core and std | larger: +3% to +12% over option 0, almost all in the one-time `temper-core` runtime; std's own generated code is about the same | smaller |
+| Generated size, core and std | larger: +2% to +12% over option 0, almost all in the one-time `temper-core` runtime; std's own generated code is about the same | smaller |
 | Generated size, six libraries | −4% to +6% against main | −4% to +8% against main |
 | Bugs | panic, never caught | panic, never caught |
 
@@ -114,19 +114,23 @@ commit before merging main, option 0 at its second commit):
 | core and std | +384 −325 | +244 −207 |
 
 Generated core and std (the `temper-core` and `std` output every
-library carries), with both branches merged up to the same main, in
-bytes against main. Both include the common ground's changes, so the
-last column is declared errors' own cost:
+library carries, built for all seven backends from a one-file library
+using std/json), in bytes, measured 2026-12-02 at each branch's tip.
+Both branches have main merged and both include the common ground, so
+the last column is declared errors' own cost. The shared base is
+estimated as main plus the common ground's own change (its tip against
+its merge-base with main), as no commit holds both:
 
-| Backend | Main | Declared errors | Option 0 | Declared over option 0 |
-|---|--:|--:|--:|--:|
-| C++ | 329,361 | 388,071 (+17.8%) | 351,685 (+6.8%) | +10.3% |
-| C# | 212,292 | 232,084 (+9.3%) | 225,266 (+6.1%) | +3.0% |
-| Java | 197,803 | 210,066 (+6.2%) | 204,063 (+3.2%) | +2.9% |
-| JavaScript | 132,242 | 143,185 (+8.3%) | 138,886 (+5.0%) | +3.1% |
-| Lua | 256,114 | 267,805 (+4.6%) | 256,100 (−0.0%) | +4.6% |
-| Python | 123,457 | 132,396 (+7.2%) | 128,811 (+4.3%) | +2.8% |
-| Rust | 246,286 | 278,762 (+13.2%) | 249,131 (+1.2%) | +11.9% |
+| Backend | Main | Shared base | Declared errors (vs main; vs base) | Option 0 (vs main; vs base) | Declared over option 0 |
+|---|--:|--:|--:|--:|--:|
+| C++ | 332,650 | 357,960 (+7.6%) | 391,383 (+17.7%; +9.3%) | 355,370 (+6.8%; −0.7%) | +10.1% |
+| C# | 219,896 | 236,249 (+7.4%) | 240,119 (+9.2%; +1.6%) | 232,955 (+5.9%; −1.4%) | +3.1% |
+| Java | 208,525 | 221,002 (+6.0%) | 221,454 (+6.2%; +0.2%) | 214,911 (+3.1%; −2.8%) | +3.0% |
+| JavaScript | 134,403 | 143,456 (+6.7%) | 145,241 (+8.1%; +1.2%) | 141,041 (+4.9%; −1.7%) | +3.0% |
+| Lua | 257,430 | 262,703 (+2.0%) | 268,848 (+4.4%; +2.3%) | 257,410 (−0.0%; −2.0%) | +4.4% |
+| Python | 124,916 | 133,893 (+7.2%) | 133,429 (+6.8%; −0.3%) | 130,264 (+4.3%; −2.7%) | +2.4% |
+| Rust | 248,811 | 261,653 (+5.2%) | 281,309 (+13.1%; +7.5%) | 251,510 (+1.1%; −3.9%) | +11.8% |
+| All | 1,526,631 | 1,616,916 (+5.9%) | 1,681,783 (+10.2%; +4.0%) | 1,583,461 (+3.7%; −2.1%) | +6.2% |
 
 C++ and Rust grow most under declared errors, where
 `Expected<T, E>` and `Result<T, E>` carry typed errors. From an
@@ -268,7 +272,10 @@ unchanged). It helps where a call's name doesn't say it fails
 (`try expectKeyword(…)`, `applied(try headingLevelEdit(…))`) and in
 tests; it's noise in recursive-descent parsers, where Wherewith gets
 about one `try` per statement. One `try` covers two failing calls only
-3% of the time. Compare option 0's hand propagation in the same parser:
+3% of the time. Where that density is noise, `try do { … }` around a
+body marks it once (no new syntax: `try` covers the expression to its
+right, and `do { … }` is one); it only propagates, so errors of another
+type still need `catch (e) { throw new … }` to become the function's own. Compare option 0's hand propagation in the same parser:
 about 330 `?? return null`, `|| return null`, and `|| return false`.
 
 ## Questions for the team
@@ -303,7 +310,7 @@ about 330 `?? return null`, `|| return null`, and `|| return false`.
    Without either, every new nullable or `Boolean` result means
    reading its callers.
 
-   The option 0 branch now checks ignored results (spec Z10:
+   The option 0 branch now checks ignored results (spec Z12:
    `@ignoredResult` and `ignore(…)`), which flags all 13 of Kelpto's
    sinks when their fixes are undone. A similar checked-results pass
    would likely be wanted on `main` anyway, as its own PR, whichever

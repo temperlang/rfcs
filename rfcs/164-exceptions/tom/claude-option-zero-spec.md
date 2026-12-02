@@ -1,24 +1,20 @@
 # Option 0, nullables and panics: distilled specification
 
-By Claude Code (Claude Opus 5.5), 2026-12-01, for
-[#164](https://github.com/temperlang/temper/issues/164). The rules the
-temper repo's `error-option-zero` branch implements, in the format of
-[claude-distilled-spec.md](claude-distilled-spec.md) (declared errors),
-with implementation details kept apart. Draft for Tom. The option
-itself and its audit are
+By Claude Code (Claude Opus 5.5), 2026-12-01, refreshed 2026-12-02,
+for [#164](https://github.com/temperlang/temper/issues/164). The rules
+the temper repo's `error-option-zero` branch implements, with
+implementation details kept apart. It's a complete proposal against
+Temper's `main`: every change the branch makes is a rule here. Draft
+for Tom. The option itself and its audit are
 [claude-option-no-failures.md](claude-option-no-failures.md) and
-[claude-option-no-failures-audit.md](claude-option-no-failures-audit.md);
-[claude-options-comparison.md](claude-options-comparison.md) puts both
-prototypes side by side.
-
-Both branches start from the same common ground (panicking builtins,
-`return` as an expression, panics per backend, panic-tolerant test
-runners). Rules marked *(shared)* hold on both.
+[claude-option-no-failures-audit.md](claude-option-no-failures-audit.md).
+See also [claude-options-comparison.md](claude-options-comparison.md).
 
 Each rule names its tests: settle cases in the compiler's
 `crates/temper-frontend/tests/settle/` and `settle-std/`, quoted by
-name, funtests (`crates/temper-funtests/cases/`), and testkit programs
-(`crates/temper-be-testkit/programs/`) run on every backend.
+name, funtests (`crates/temper-funtests/cases/`), testkit programs
+(`crates/temper-be-testkit/programs/`) run on every backend, and the
+CLI's tests (`crates/tempest/tests/cli.rs`).
 
 ## Specification
 
@@ -41,10 +37,9 @@ name, funtests (`crates/temper-funtests/cases/`), and testkit programs
   an invalid code point, a bad radix, a misused `JsonTextProducer`.
   `Float64` `/` and `%` follow IEEE 754. *Tests:* `run.cases`' "failing
   conversions give null; bugs panic", "integer division by zero panics;
-  Float64's gives IEEE 754's results" *(shared)*, "a string index past
-  the end panics, as String.get's docs say" *(shared)*;
-  `class-types.cases`' "as checks, which panic where they fail"
-  *(shared)*; `builtins.cases`' "builtin types' methods with nullable
+  Float64's gives IEEE 754's results", "a string index past the end
+  panics, as String.get's docs say"; `class-types.cases`' "as checks,
+  which panic where they fail"; `builtins.cases`' "builtin types' methods with nullable
   results, arity, misfits and operators"; testkit `nullables`,
   `panics`, `panic-causes`.
 - **Z3. Panics pass all Temper code.** Nothing in Temper handles one; it
@@ -97,39 +92,23 @@ name, funtests (`crates/temper-funtests/cases/`), and testkit programs
 ### Reading nullables
 
 - **Z8. `return`, `break`, and `continue` are expressions** of type
-  `Never` *(shared)*, so absence passes on in one line: `let n =
-  s.toInt32() ?? return null;`, `?? continue`, `?? panic()`. *Tests:*
-  `types.cases`' "return, break, and continue as values, typed Never";
+  `Never`, so absence passes on in one line: `let n = s.toInt32() ??
+  return null;`, `?? continue`, `?? panic()`. A `return`'s operand runs
+  to the end of its statement or bracket, and a comma can't follow it,
+  so a `return` that isn't an argument list's last needs parentheses:
+  `f((y ?? return 0), 1)`. *Tests:* `types.cases`' "return, break, and
+  continue as values, typed Never" and "a comma after a return's
+  operand is an error, and the rest still settles and runs";
   `run.cases`' "jumps out of expressions, ?? and for … of bodies", "??
-  and ?. evaluate their subject once", "yield in a ?? fallback"; testkit
-  `jump-values`.
+  and ?. evaluate their subject once", "yield in a ?? fallback"; the
+  parser's "a comma after a return, throw, or yield's operand ends it,
+  an error"; testkit `jump-values`.
 - **Z9. A needless `??` is an error.** `a ?? b` where `a` can't be null
   (an `Int`, a literal, a narrowed local, a non-null member) is an
   error; a type parameter's value is let through for now, bounded or
   not. *Tests:* `types.cases`' "?? whose left side can't be null is an
   error".
-
-- **Z10. A dropped result is an error.** A call whose result isn't
-  `Void` and that can return (so not `panic()` or another `Never`), as a
-  statement, is an error unless the declaration it calls is marked
-  `@ignoredResult` or the call is wrapped in `ignore(…)`: "The result
-  of f is unused; use it, or write ignore(…) around the call; f's author
-  can mark it @ignoredResult". This catches a dropped `Boolean` or
-  `T?` that said whether something worked. A result is dropped where
-  it's a block's statement but the last, or the last of a block whose
-  value is dropped (an `if` statement's branch, a loop's body, a
-  function literal's body where `Void` is wanted); everything else uses
-  it, and a file's last top-level expression is its value (the REPL's).
-  Only calls are checked, operators, member reads, and `new` among
-  them, not names or literals (list literals included). The
-  declaration a call resolves to decides, so an override isn't marked
-  unless it says so. Core marks `ListBuilder.removeLast` and `splice`
-  and `MapBuilder.remove`; std marks `Queue.removeFirst`.
-  *Tests:* `types.cases`' "a call's unused non-Void result is an error";
-  `repl/basics.cases`' "results"; testkit `classes` (a marked method)
-  and `modules` (a marked function, imported).
-
-- **Z12. A trailing `?` returns null.** Postfix `?` on a value, `x?`,
+- **Z10. A trailing `?` returns null.** Postfix `?` on a value, `x?`,
   is `x ?? return null`: `x` where it isn't null, else a return of null
   from the enclosing function or function literal. It's an error where
   that function's result type can't be null ("`?` returns null where
@@ -148,15 +127,74 @@ name, funtests (`crates/temper-funtests/cases/`), and testkit programs
   parser's "a trailing ? on a value, as `?? return null`, beside `?.`
   and nullable types"; funtest `control-flow/trailing-quest`.
 
-### Hosts
+### Typing
 
-- **Z11. Hosts see their own null and their own panics.** A `T?` result
+- **Z11. Typing uses types, never values.** A nullable value is taken
+  where a non-null one is wanted only once flow narrows it (a null
+  check, `??`, an early exit, or a call that never returns, as
+  `test.fail`), even where it holds a constant: `take(c)` for `let c:
+  String? = "q"` is an error. `is` and `as` checks and a generic call's
+  type arguments are judged by static types alone, so `s is Int` for
+  `let s: AnyValue = "a"` judges an `AnyValue`. *Tests:* `flow.cases`'
+  "nullable locals stay nullable until narrowed" and "a nullable
+  constant stays nullable until narrowed"; `class-types.cases`' "is and
+  as checks, as Kotlin Temper reports them"; `types.cases`' "generic
+  calls solved per call, as Kotlin Temper reports them";
+  `settle-std/testing.cases`' "a local's null check that leaves through
+  Test.fail narrows it".
+- **Z12. A dropped result is an error.** A call whose result isn't
+  `Void` and that can return (so not `panic()` or another `Never`), as a
+  statement, is an error unless the declaration it calls is marked
+  `@ignoredResult` or the call is wrapped in `ignore(…)` (or written
+  `_ = f(x)`, the same): "The result
+  of f is unused; use it, or write ignore(…) around the call; f's author
+  can mark it @ignoredResult". This catches a dropped `Boolean` or
+  `T?` that said whether something worked. A result is dropped where
+  it's a block's statement but the last, or the last of a block whose
+  value is dropped (an `if` statement's branch, a loop's body, a
+  function literal's body where `Void` is wanted); everything else uses
+  it, and a file's last top-level expression is its value (the REPL's).
+  Only calls are checked, operators, member reads, and `new` among
+  them, not names or literals (list literals included). The
+  declaration a call resolves to decides, so an override isn't marked
+  unless it says so. Core marks `ListBuilder.removeLast` and `splice`
+  and `MapBuilder.remove`; std marks `Queue.removeFirst`.
+  *Tests:* `types.cases`' "a call's unused non-Void result is an error"
+  and "`_ = x` drops x's value as ignore(x) does, with core's ignore";
+  `repl/basics.cases`' "results"; testkit `classes` (a marked method)
+  and `modules` (a marked function, imported).
+
+### Hosts and tests
+
+- **Z13. Hosts see their own null and their own panics.** A `T?` result
   is `int | None` (Python), `@Nullable Integer` (Java), `int?` (C#),
   `number | null` (JS), `Option<i32>` (Rust), `NullableParam<int32_t>`
   (C++), and `integer|temper.Null` (Lua). No backend has a bubble or
   error type; panics are each runtime's own. Tests run plain: Rust's
   module `init()` and tests return no `Result`. *Tests:* every backend's
   goldens for testkit `jump-values` (`parse(s: String): Int?`).
+- **Z14. Tests fail for what they and their async work do.**
+  `test.fail(message)` records its message and ends the test as a
+  failure; its result is `Never`, and `assertHard` fails the same way.
+  `assertPanics(message) { … }` fails the test, saying "expected a
+  panic" or `message`, unless its block panics, and lets it go on. A
+  test ends only once the async work it started has run as far as it
+  can, so an `assert`, a `fail`, or a panic in an `async` block fails
+  the test that started it. A test that panics fails alone, with the
+  panic's message, and the others still run, on every backend and the
+  interpreter. *Tests:* `settle-std/testing.cases`' "Test.fail records
+  its message and ends the test" and "a method whose result is Never<T>
+  ends its path, as panic() does"; `repl/specials.cases`' "a test that
+  panics fails alone, saying why, and the others still run"; testkit
+  `test-fails`, `test-async`, `test-panics`, and `test-assert-panics`.
+- **Z15. Failures point at Temper source.** An uncaught panic, and a
+  failed test's trace, name the `.temper` or `.temper.md` file and
+  line: JavaScript through source maps (`--enable-source-maps`), C++
+  and C# through `#line`; C++ and Lua programs print a stack trace for
+  an uncaught panic. Generated JavaScript tests run with Node's own
+  runner, `node:test` (Node 22 or later), not Mocha. *Tests:* the CLI's
+  `js_stack_traces_point_at_temper`, `cpp_stack_traces`,
+  `csharp_stack_traces`, and `lua_stack_traces`.
 
 ## Implementation notes
 
@@ -193,10 +231,17 @@ name, funtests (`crates/temper-funtests/cases/`), and testkit programs
   name, an alias of one, or a type expression) the same tree as
   `x ?? return null`, so typing and backends need nothing new and
   generated code is the same as for `?? return null`.
-- **Size** (one-file library using std/json, all default backends,
-  against the common ground): generated output −2.2% (C#) to −4.8%
-  (Rust), −3.2% in all. Compiler source net −2,851 lines, runtimes net
-  −736.
+- **Panics** are each runtime's own: Java's `AssertionError`, Python's
+  plain `BaseException` (which `except Exception` doesn't catch), C#'s
+  `TemperLang.Core.Panic`, C++'s `TemperPanic` (a `std::exception`),
+  JavaScript's `Error`, Lua's `error(…)`, and Rust's `panic!`.
+- **Size:** generated core and std for all seven backends (a one-file
+  library using std/json, 2026-12-02): −0.0% (Lua) to +6.8% (C++),
+  +3.7% in all, against main; against the base shared with declared
+  errors (main plus the common ground: Z8, Z11, Z14, Z15, and the
+  index panics of Z2), −0.7% (C++) to −3.9% (Rust), −2.1% in all. Per
+  backend in [claude-options-comparison.md](claude-options-comparison.md).
+  Compiler source net −2,851 lines, runtimes net −736.
 
 ## Open
 
@@ -226,7 +271,6 @@ name, funtests (`crates/temper-funtests/cases/`), and testkit programs
   status type), are open; host users otherwise learn one convention per
   library.
 - **Later:** fold `SafeGenerator` into `Generator`; report `await`
-  outside a generator again; whether to reserve `try` and `catch` (as
-  the declared branch does; here they're still names) beside `throws`
-  and `orelse`, which still parse, so declared errors stay addable
-  later without breaking code.
+  outside a generator again; whether to reserve `try` and `catch`
+  (still names here) beside `throws` and `orelse`, which still parse,
+  so declared errors stay addable later without breaking code.

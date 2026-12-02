@@ -4,15 +4,15 @@ By Claude Code (Claude Opus 5.5), 2026-11-30, refreshed 2026-12-02, for
 [#164](https://github.com/temperlang/temper/issues/164). The rules the
 temper repo's `error-custom-kinds` branch implements today, stated as
 they should have been up front, with implementation details kept apart.
-Draft for Tom. The other prototype, nullables and panics only, has the
-same format in [claude-option-zero-spec.md](claude-option-zero-spec.md);
-[claude-options-comparison.md](claude-options-comparison.md) puts them
-side by side.
+It's a complete proposal against Temper's `main`: every change the
+branch makes is a rule here. Draft for Tom. See also
+[claude-options-comparison.md](claude-options-comparison.md).
 
 Each rule names its tests: settle cases in the compiler's
 `crates/temper-frontend/tests/settle/` (`errors.cases` unless another
-file is named), quoted by name, and testkit programs
-(`crates/temper-be-testkit/programs/`) run on every backend.
+file is named) and `settle-std/`, quoted by name, testkit programs
+(`crates/temper-be-testkit/programs/`) run on every backend, and the
+CLI's tests (`crates/tempest/tests/cli.rs`).
 
 ## Specification
 
@@ -137,9 +137,37 @@ file is named), quoted by name, and testkit programs
   "Handlers as statements, and in async blocks"; `run.cases`' "yield in
   nested orelse".
 
+### Jumps and typing
+
+- **S9. `return`, `break`, and `continue` are expressions** of type
+  `Never`, as `panic()` is, so they fit wherever a value goes: `let n =
+  parse(s) orelse return null;`, `?? continue`, `orelse break`. A
+  `return`'s operand runs to the end of its statement or bracket, and a
+  comma can't follow it, so a `return` that isn't an argument list's
+  last needs parentheses: `f((y ?? return 0), 1)`. *Tests:*
+  `types.cases`' "return, break, and continue as values, typed Never"
+  and "a comma after a return's operand is an error, and the rest still
+  settles and runs"; `run.cases`' "jumps out of expressions, orelse and
+  for … of bodies" and "?? and ?. evaluate their subject once"; the
+  parser's "a comma after a return, throw, or yield's operand ends it,
+  an error"; testkit `jump-values`.
+- **S10. Typing uses types, never values.** A nullable value is taken
+  where a non-null one is wanted only once flow narrows it (a null
+  check, `??`, an early exit, or a call that never returns, as
+  `test.fail`), even where it holds a constant: `take(c)` for `let c:
+  String? = "q"` is an error. `is` and `as` checks and a generic call's
+  type arguments are judged by static types alone, so `s is Int` for
+  `let s: AnyValue = "a"` judges an `AnyValue`. *Tests:* `flow.cases`'
+  "nullable locals stay nullable until narrowed" and "a nullable
+  constant stays nullable until narrowed"; `class-types.cases`' "is and
+  as checks, as Kotlin Temper reports them"; `types.cases`' "generic
+  calls solved per call, as Kotlin Temper reports them";
+  `settle-std/testing.cases`' "a local's null check that leaves through
+  Test.fail narrows it".
+
 ### Panics
 
-- **S9. Bugs panic; data errors are declared.** Integer division by
+- **S11. Bugs panic; data errors are declared.** Integer division by
   zero, a failing `as`, and an index out of bounds panic; `Float64`
   division follows IEEE 754. A panic passes every handler and ends the
   program or fails the test; `orelse panic()` keeps the error as the
@@ -155,9 +183,35 @@ file is named), quoted by name, and testkit programs
   "division by zero", "remainder by zero", and "failed cast" pin each
   runtime's message (Rust's in its own words).
 
+### Tests and tools
+
+- **S12. Tests fail for what they and their async work do.**
+  `test.fail(message)` records its message and ends the test as a
+  failure, which no handler catches; its result is `Never`, and
+  `assertHard` fails the same way. `assertPanics(message) { … }` fails
+  the test, saying "expected a panic" or `message`, unless its block
+  panics, and lets it go on. A test ends only once the async work it
+  started has run as far as it can, so an `assert`, a `fail`, or a
+  panic in an `async` block fails the test that started it. A test that
+  panics fails alone, with the panic's message, and the others still
+  run, on every backend and the interpreter. *Tests:*
+  `settle-std/testing.cases`' "Test.fail records its message and ends
+  the test, past any orelse" and "a method whose result is Never<T>
+  ends its path, as panic() does"; `repl/specials.cases`' "a test that
+  panics fails alone, saying why, and the others still run"; testkit
+  `test-fails`, `test-async`, `test-panics`, and `test-assert-panics`.
+- **S13. Failures point at Temper source.** An uncaught panic or error,
+  and a failed test's trace, name the `.temper` or `.temper.md` file
+  and line: JavaScript through source maps (`--enable-source-maps`), C++
+  and C# through `#line`; C++ and Lua programs print a stack trace for
+  an uncaught panic. Generated JavaScript tests run with Node's own
+  runner, `node:test` (Node 22 or later), not Mocha. *Tests:* the CLI's
+  `js_stack_traces_point_at_temper`, `cpp_stack_traces`,
+  `csharp_stack_traces`, and `lua_stack_traces`.
+
 ### Generic code
 
-- **S10. Error parameters.** A type parameter after `throws` is bound
+- **S14. Error parameters.** A type parameter after `throws` is bound
   by `Error` and solved per call: `Never<Error>` from a callback that
   can't fail (so the call can't), the join of different arguments'
   errors. Core's callback methods (`Listed`'s and `Mapped`'s as
@@ -173,7 +227,7 @@ file is named), quoted by name, and testkit programs
 
 ### Boundaries
 
-- **S11. Promises and generators wrap what they deliver.** Each `await`
+- **S15. Promises and generators wrap what they deliver.** Each `await`
   of a broken promise throws a new `BrokenPromise` whose cause is what
   broke it (the `BrokenPromise` `breakPromise()` made, or the host's
   error). A generator body that may throw makes a `Generator<Y>`, whose
@@ -196,7 +250,7 @@ file is named), quoted by name, and testkit programs
 
 ### Removed
 
-- **S12. No `Bubble`.** `Bubble`, `bubble()`, and `throws Bubble` are
+- **S16. No `Bubble`.** `Bubble`, `bubble()`, and `throws Bubble` are
   undeclared names, each saying how to migrate (an error type, `null`,
   or `panic()`). `try x` is `x` for now; `try` and `catch` are reserved.
   *Tests:* "Bubble and bubble() are gone, with a message on how to
@@ -249,12 +303,16 @@ file is named), quoted by name, and testkit programs
 - **Handlers that can't fail** are their bodies (`dead-handlers.tmpl`,
   `dead_handlers.rs`), and code where nothing fails has no try forms
   (each backend's `no_try_forms_where_nothing_fails`).
-- **Size and speed** (CI's pr-stats against main, at the joins change,
-  2026-11-30; includes the shared common-ground work): compiler binary
-  +5.7%, std build +5–6% time, std's generated output +4.8% (Lua) to
-  +13.8% (Rust). Less the common ground's own share, declared errors
-  add roughly +0.7% (Python) to +8.2% (Rust). Rust's try forms and
-  C#'s filters are the first places to look for savings.
+- **Size and speed:** compiler binary +5.7% and std build time +5–6%
+  against main (CI's pr-stats, 2026-11-30). Generated core and std for
+  all seven backends (a one-file library using std/json, 2026-12-02):
+  +4.4% (Lua) to +17.7% (C++), +10.2% in all, against main; against the
+  base shared with option 0 (main plus the common ground: S9, S10, S12,
+  S13, and S11's index panics), −0.3% (Python) to +9.3% (C++), +4.0% in
+  all. Per backend in
+  [claude-options-comparison.md](claude-options-comparison.md). C++'s
+  and Rust's try forms and C#'s filters are the first places to look
+  for savings.
 
 ## Alternatives
 
@@ -270,8 +328,9 @@ file is named), quoted by name, and testkit programs
 - **Several types per `throws`:** a union in signatures. Not needed
   given S4's three patterns, and it would make host signatures and
   Rust's and C++'s result types wider.
-- **No failures at all,** only nullables and panics: the other
-  prototype, [claude-option-zero-spec.md](claude-option-zero-spec.md).
+- **No failures at all,** only nullables and panics: simpler, but a
+  caller learns why something failed only from each library's own
+  result types.
 
 ## Open
 
