@@ -109,9 +109,48 @@ name, funtests (`crates/temper-funtests/cases/`), and testkit programs
   not. *Tests:* `types.cases`' "?? whose left side can't be null is an
   error".
 
+- **Z10. A dropped result is an error.** A call whose result isn't
+  `Void` and that can return (so not `panic()` or another `Never`), as a
+  statement, is an error unless the declaration it calls is marked
+  `@ignoredResult` or the call is wrapped in `ignore(…)`: "The result
+  of f is unused; use it, or write ignore(…) around the call; f's author
+  can mark it @ignoredResult". This catches a dropped `Boolean` or
+  `T?` that said whether something worked. A result is dropped where
+  it's a block's statement but the last, or the last of a block whose
+  value is dropped (an `if` statement's branch, a loop's body, a
+  function literal's body where `Void` is wanted); everything else uses
+  it, and a file's last top-level expression is its value (the REPL's).
+  Only calls are checked, operators, member reads, and `new` among
+  them, not names or literals (list literals included). The
+  declaration a call resolves to decides, so an override isn't marked
+  unless it says so. Core marks `ListBuilder.removeLast` and `splice`
+  and `MapBuilder.remove`; std marks `Queue.removeFirst`.
+  *Tests:* `types.cases`' "a call's unused non-Void result is an error";
+  `repl/basics.cases`' "results"; testkit `classes` (a marked method)
+  and `modules` (a marked function, imported).
+
+- **Z12. A trailing `?` returns null.** Postfix `?` on a value, `x?`,
+  is `x ?? return null`: `x` where it isn't null, else a return of null
+  from the enclosing function or function literal. It's an error where
+  that function's result type can't be null ("`?` returns null where
+  its operand is null, but the function's result type, Int32, can't be
+  null: write `?? return …` or `??` with a fallback"), a `Boolean`
+  function's included (`?` has one meaning; write `?? return false`),
+  and outside a function. Z9 holds for it ("Needless `?`"). On a type,
+  `?` is a nullable type, as `Int?` and an alias's `let A = Int?`; a
+  name decides by what it names. `a?.b` stays null-chaining (the `?.`
+  token wins); `a?.b?` returns null where `a` or `b` is null, and
+  `(a?).b` only where `a` is. There's no postfix `??`, which would
+  collide with infix `??` before `-`, `(`, or `[`. *Tests:*
+  `types.cases`' "a trailing ? is ?? return null, where the function's
+  result is nullable" and "a trailing ? is an error where the
+  function's result can't be null, or on what can't be null"; the
+  parser's "a trailing ? on a value, as `?? return null`, beside `?.`
+  and nullable types"; funtest `control-flow/trailing-quest`.
+
 ### Hosts
 
-- **Z10. Hosts see their own null and their own panics.** A `T?` result
+- **Z11. Hosts see their own null and their own panics.** A `T?` result
   is `int | None` (Python), `@Nullable Integer` (Java), `int?` (C#),
   `number | null` (JS), `Option<i32>` (Rust), `NullableParam<int32_t>`
   (C++), and `integer|temper.Null` (Lua). No backend has a bubble or
@@ -143,6 +182,17 @@ name, funtests (`crates/temper-funtests/cases/`), and testkit programs
   adapter add a nullable element's null, which Temper can't otherwise
   turn from `T?` into `T`. std's adapters for built-in types are
   singletons.
+- **Checked results** run once calls are resolved
+  (`typing/unused.rs`), walking up from each call through blocks and
+  `if`s. `ignore(x)` as a statement translates as `x` alone, so the
+  fix-ups change no generated code. Marked declarations are a set of
+  `Let`s; core's marks are read from its text like its other member
+  flags.
+- **Trailing `?`** parses as before (postfix `?`, as in `Int?`);
+  settling makes a call of `?` whose operand is a value (not a type's
+  name, an alias of one, or a type expression) the same tree as
+  `x ?? return null`, so typing and backends need nothing new and
+  generated code is the same as for `?? return null`.
 - **Size** (one-file library using std/json, all default backends,
   against the common ground): generated output −2.2% (C#) to −4.8%
   (Rust), −3.2% in all. Compiler source net −2,851 lines, runtimes net

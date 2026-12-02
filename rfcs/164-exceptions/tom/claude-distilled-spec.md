@@ -1,6 +1,6 @@
 # Declared errors: distilled specification
 
-By Claude Code (Claude Opus 5.5), 2026-11-30, refreshed 2026-12-01, for
+By Claude Code (Claude Opus 5.5), 2026-11-30, refreshed 2026-12-02, for
 [#164](https://github.com/temperlang/temper/issues/164). The rules the
 temper repo's `error-custom-kinds` branch implements today, stated as
 they should have been up front, with implementation details kept apart.
@@ -27,23 +27,34 @@ file is named), quoted by name, and testkit programs
   `BrokenPromise`, and `BrokenGenerator`. *Tests:* "error types:
   non-generic, sealed interfaces, one root each", "sealed error types",
   "core's error types: MissingKey under CoreError, joined with others'
-  as Error", "an export's error type must be exported too";
+  by their roots", "an export's error type must be exported too";
   `declared-errors`.
 - **S2. Every error has `message` and `cause`.** The default message is
   the type's name in lowercase words, then its public fields, not
-  getters, as `(key: v, …)`, a nested error by its type's name and a
-  list as `List`: `not found (key: y)`, `empty text`; a type's own
-  `message` getter replaces it. The cause of an error thrown by a
-  `throw` written in a handler is the error being handled (an error
-  thrown by a function the handler calls has none); an error thrown
-  again keeps its first cause. One nothing handles ends the run saying
-  its message, where it was thrown, and its causes. *Tests:* "an
-  error's message: its type's words and public fields, or its own", "a
-  throw in a handler takes the error it handles as its cause", "an
-  uncaught error says its message, where it was thrown, and its
-  causes"; `declared-errors` "Messages", `host-declared-errors` "Cause"
-  and "Own message", `panic-causes`, `errors-interop`; `error-causes`
-  (the interpreter, tmpl, and C# only).
+  getters, as `(key: v, …)`, a nested error by its run-time type's
+  name (where a field's type is one of the library's error interfaces,
+  a root or sealed one) and a list as `List`: `not found (key: y)`,
+  `empty text`; a type's own `message`, a `String` field or getter,
+  replaces it. `message` is nothing else, and no error type declares
+  `cause`, which only `throw new` sets. `throw new
+  E(…)` written in a handler takes the handled error as its cause;
+  throwing an error that already exists never changes its cause (the
+  one being handled, one thrown before, or one made elsewhere), nor
+  where it was first thrown, and an
+  error thrown by a function the handler calls has its own. Every
+  target decides it statically, from the `throw`'s operand. One nothing
+  handles ends the run saying its message, where it was thrown, and its
+  causes. *Tests:* "an error's message is a String, and its cause is
+  the runtime's", "an error's message: its type's words and public
+  fields, or its own", "throw new in a handler takes the error it
+  handles as its cause; a thrown error keeps its own", "an uncaught
+  error says its message, where it was thrown, and its causes";
+  `declared-errors` "Messages", `host-declared-errors` "Cause" and "Own
+  message", `panic-causes` (with "Uncaught error rethrown"),
+  `errors-interop`, `error-causes` "Causes";
+  the CLI's stack-trace tests (`js_stack_traces_point_at_temper`,
+  `cpp_stack_traces`, `lua_stack_traces`, `rust_uncaught_errors`,
+  `csharp_stack_traces`).
 - **S3. Core's and std's errors don't echo input.** They have no
   fields, and their messages say what's wrong without the text, which
   may be large or secret: `invalid Int32`, `invalid date`, a JSON syntax
@@ -66,7 +77,8 @@ file is named), quoted by name, and testkit programs
   test. Three patterns cover what a second type would:
   - **Same-library root:** a function failing several ways declares
     the root or sealed interface over them (`throws SignError` for
-    `BadSign` and `EmptyText`), and callers narrow with `when (e)`.
+    `BadSign` and `EmptyText`), and callers narrow with `when (e)`
+    (`sealed-whens`).
   - **Compose at the call site:** a caller of two libraries handles
     both where the calls are, `catch (e)` binding their join, and
     narrows by root.
@@ -84,8 +96,13 @@ file is named), quoted by name, and testkit programs
   failing places). Each failing place's error must be the function's
   declared type or a subtype; otherwise it's handled or declared.
   Nothing is folded first: a call of constants that may fail is a
-  failing place. *Tests:* "throw takes an error", "an error needs its
-  type in the function's throws", "errors are values".
+  failing place, and so is one in a branch a constant condition rules
+  out. `throw x` always evaluates `x`, even where no handler reads the
+  error. *Tests:* "throw takes an error", "an error needs its
+  type in the function's throws", "errors are values", "a branch a
+  constant condition rules out still has its errors checked";
+  `error-jumps` and `panic-causes` "Panic in orelse whose body throws
+  and jumps".
 
 ### Handling
 
@@ -100,10 +117,12 @@ file is named), quoted by name, and testkit programs
   that points to `orelse`. *Tests:* "an error class, thrown, propagated,
   and handled", "a catch binding has its operand's error type, the join
   of several", "a handler can't take Error itself", "catch needs
-  something to handle"; `host-exceptions`, whose host exception passes
-  a specific handler, a handler of several libraries', a generic call's
-  handler of several libraries (and a panic passes it too), a handler of
-  `ParseError` (Python's is a `ValueError`), and `orelse panic()`.
+  something to handle"; `host-exceptions` "Specific handler", and
+  `host-error-tests`, whose host exception passes a handler of
+  `ParseError` (Python's is a `ValueError`) and `orelse panic()`, a
+  handler of several libraries', and a generic call's handler of
+  several libraries (as a panic does, `host-errors`' "division by zero
+  in a generic call").
 - **S7. No generic handlers yet.** A handler whose operand may throw an
   error parameter is a compile error, bound or not; generic code
   declares `throws E` and lets it pass. *Tests:* "a handler can't take
@@ -132,9 +151,9 @@ file is named), quoted by name, and testkit programs
   `names.cases`' "an error panics where it runs, which orelse doesn't
   catch", `settle-std/testing.cases`' "assertPanics' block can't throw
   an error"; `panics`, `panic-causes`, `test-assert-panics`,
-  `test-panics`, `host-error-tests`, and `host-exceptions`' "Division
-  by zero passes every handler", "A failed cast passes every handler",
-  and "A remainder by zero passes every handler".
+  `test-panics`, `host-error-tests`, and `host-errors`, whose tests
+  "division by zero", "remainder by zero", and "failed cast" pin each
+  runtime's message (Rust's in its own words).
 
 ### Generic code
 
@@ -170,8 +189,9 @@ file is named), quoted by name, and testkit programs
   await of a broken promise throws a BrokenPromise of its own, caused by
   the one that broke it" (the interpreter only: tmpl has no identity
   `==` of objects yet); funtest `control-flow/async`;
-  `error-generators`; `host-exceptions`' "A generator's step", "A panic
-  in a generator's step", and "An await". `error-async` is the open
+  `error-generators`; `host-error-tests`' and `host-errors`' "generator
+  step" (a host's exception, and a panic), and `host-exceptions`' "An
+  await". `error-async` is the open
   `Promise<T, E>` design's pending spec, run nowhere.
 
 ### Removed
@@ -220,6 +240,15 @@ file is named), quoted by name, and testkit programs
   handler's state, so no handler body jumps on any target.
 - **Tests:** each target's own framework runs them, the interpreter
   too, natively, so no Temper code handles a test's errors.
+- **Causes:** tmpl's `Throw` has a cause only where its value is a
+  `New` (validated, F8), so no runtime decides whether an error "has
+  one yet": each `withCause` is a plain set.
+- **Rethrowing:** C# writes `throw;` for its `catch` clause's own error
+  and `throw Core.Rethrow(e);` (`ExceptionDispatchInfo`) for another
+  existing one, as `throw e;` would reset its stack trace.
+- **Handlers that can't fail** are their bodies (`dead-handlers.tmpl`,
+  `dead_handlers.rs`), and code where nothing fails has no try forms
+  (each backend's `no_try_forms_where_nothing_fails`).
 - **Size and speed** (CI's pr-stats against main, at the joins change,
   2026-11-30; includes the shared common-ground work): compiler binary
   +5.7%, std build +5–6% time, std's generated output +4.8% (Lua) to
