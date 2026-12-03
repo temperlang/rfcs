@@ -99,3 +99,57 @@ Go does have type switches, but last time I checked they didn't have a lot for c
 I think the sweet spot is non-hierarchical exceptions that might connect, and sealed interfaces for internal use with well-defined consistent semantics.
 
 Like if Temper code is failing over to other Temper code, we should get semantic consistency.
+
+## More shower thoughts, 2026/12/03
+
+Points from a later transcript that aren't covered above.
+
+Note: these thoughts, like the single-failure-type position above, haven't
+yet taken into account the join types in the
+[distilled spec](claude-distilled-spec.md), where a failure type can be a
+join of several roots (`TypeData::Join`).  Joins may change how much of the
+conversion machinery below is needed.
+
+### Why result types translate cheaply
+
+The frontend represents a function declared `: R throws F` as returning a
+result type whose pass type is `R` and whose failure type is `F`.  But our
+result types aren't first-class: user code never stores one in a name.  So a
+result is only unpacked where it would be rethrown anyway, and on targets
+that want exceptions we can erase result types and let exceptions propagate,
+with no result object in a temporary to unpack and rethrow.  (We still need
+them for a `throws` clause in typed-exception targets, or for documentation.)
+Targets without exceptions keep them: Rust, eventually OCaml, which uses
+result types heavily despite having exceptions, Go, whose returned pairs
+work the same way, and C++ libraries meant to work with exceptions on or
+off.
+
+### A union fallback
+
+If we ever do need explicit unions of failure types, a generic `Either`,
+a discriminated union holding a value of the left type or of the right
+type, with three- and more-way variants, could work, especially for
+targets with result types.  I'd rather not go that way, but it means the
+problem isn't hopeless.
+
+### Converting by convention
+
+The factory that converts one throwable to another could be customized, for
+example by looking up a static method on the declared failure type by some
+naming convention.  Then a function that exports a sealed interface of
+throwables can cherry-pick conversions to build it.  For example, a large
+operation could fail with:
+
+- a network failure, which might go away, so the caller may retry later; or
+- content that was fetched successfully but is malformed, which won't
+  change unless someone edits it, so the caller gives up and falls back to
+  some not-so-terrible behavior.
+
+Preserving the exact text of messages when converting may be hard on some
+backends; we should look into that.
+
+### Only for failures
+
+Implicit conversion fits the several failure types thrown in one function
+or method body into its declared failure type.  It's only for failures, not
+a general mechanism coercing a found type to a declared type.
