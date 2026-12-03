@@ -3,7 +3,7 @@
 Author(s): Tom P., written by Claude Code (Claude Opus 5.5) with manual edits
 and review.
 
-Last updated: 2026-12-01
+Last updated: 2026-12-03
 
 Status: Ready for review
 
@@ -65,45 +65,66 @@ that pin it, in the compiler's `crates/temper-syntax/tests/fmt/`
   Formatting is idempotent: formatting again changes nothing (tested,
   not checked at run time). *Tests:* `tests/fmt.rs` (every repository
   file, mutated inputs, formatting twice, line endings),
-  `src/fmt.rs`'s unit tests (`check_refuses_*`,
+  `src/fmt/tests.rs`'s unit tests (`check_refuses_*`,
   `check_keeps_comments_lines_relative_indentation`), and, for the
   language server's ranges, `crates/temper-lsp/tests/ranges.rs`.
 
 ### Spacing
 
-- **S2. Spacing comes from the operator table.** One space around an
-  infix operator, none after a prefix one or before a postfix one; one
-  inside `{ }` and none inside `( )`, `[ ]`, and a string's `${ }`
-  (quasi-quotes as their plain brackets); one after `,`, `;`, and `:`;
-  one between a `}` and a word (`} else`); none between a called name
-  and `(`, except after `if`, `while`, `for`, `when`, `catch`, and
-  `fn`, whatever they name. Words (`return`, `is`, `orelse`, …) keep
-  their spacing, a run becoming one; so do `;;;`, a marker's `:`, and
-  empty braces `{}`. Two spacings always stay as written:
-  - space next to a comment, so aligned trailing comments stay aligned;
-  - space before a `<`, line breaks and indentation included, as it
-    decides whether `<` opens type arguments (`a<b`) or compares
-    (`a <b` becomes `a < b`).
+- **S2. Spacing comes from the operator table,** by a few principles:
+  - **Brackets:** none just inside `( )`, `[ ]`, `< >`, and a string's
+    `${ }` (quasi-quotes as their plain brackets); one just inside
+    `{ }`, and one before it (`foo {}`).
+  - **Operators:** punctuation hugs its operand (`.`, `::`, prefix `-`
+    and `!`, postfix `!` and `++`, …); every other infix operator, word
+    or symbol, gets one space on each side (`a + b`, `x is T`); `,`,
+    `;`, and `:` get none before and one after.
+  - **Words:** a prefix word (`return`, `yield`, `throw`, `await`,
+    `new`, `is` in `when`) gets one space after, before punctuation too
+    (`return (x)`, `yield ()`, as `if (`), and a word after a closing
+    bracket or postfix operator gets one before (`} else`,
+    `@D(1) let`).
+  - **Calls and indexes:** a call's `(`, an index's `[`, and a tagged
+    string's quote hug what they follow (`f(a)(b)`, `x[0]`,
+    `f { x }(y)`, `raw"a"`), as they call and index with space too;
+    but `if`, `while`, `for`, `when`, `catch`, and `fn` get one space
+    before their `(` whatever they name, unless after a `.` or `?.`,
+    where a word is a member's name (`x.if(y)`).
+  - **Side by side:** two expressions next to each other get one space
+    (`@a @b`, `@D(1) let x`, `if (a) return b`).
+  - **Presence only:** `;;;`, `;;`, a marker's `:`, and empty braces `{}`
+    keep whether they have space, a run of spaces and tabs becoming one,
+    as does space before a `<`, which decides whether it opens type
+    arguments (`a<b`) or compares (`a <b` becomes `a < b`).
+  - **Comments:** space next to a comment stays as written, except that
+    at least one space goes before a `//` comment after code
+    (`a();// c` becomes `a(); // c`). Extra space before a comment stays,
+    to help line up trailing comments, without a promise that they stay
+    lined up when the code before them is respaced.
+  - **Lexing:** space is never added or removed where the tokens would
+    then lex differently (`- -x` stays).
+  - **Quoted names:** a quoted name hugs its `nym`: `` nym `a` ``, which
+    the lexer reads as the same one token, becomes `` nym`a` ``.
 
   *Tests:* `rules`, `fmt`.
 
-```temper
-let x:Int=f( a ,b )+1;              // before
-let x: Int = f(a, b) + 1;           // after
-if(ok){go()}else{stop()}            // before
-if (ok) { go() } else { stop() }    // after
-let p = {x:1, y :2};                // before
-let p = { x: 1, y: 2 };             // after
-"hi, ${ name }, ${ f({ a: 1 }) }"   // before
-"hi, ${name}, ${f({ a: 1 })}"       // after
+```diff
+-let x:Int=f( a ,b )+1;
++let x: Int = f(a, b) + 1;
+-if(ok){go()}else{stop()}
++if (ok) { go() } else { stop() }
+-let p = {x:1, y :2};
++let p = { x: 1, y: 2 };
+-"hi, ${ name }, ${ f({ a: 1 }) }"
++"hi, ${name}, ${f({ a: 1 })}"
 ```
 
 | Spacing | Operators |
 |---|---|
-| One space around, or inside | `=>`, `->`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `^=`, `\|=`, `&&=`, `\|\|=`, `<<=`, `>>=`, `>>>=`, `??`, `\|\|`, `&&`, `==`, `!=`, `===`, `!==`, `=~`, `!~`, `<`, `<=`, `>`, `>=`, `\|`, `^`, `&` (infix), `<<`, `>>`, `>>>`, `+` (infix), `-` (infix), `*` (infix), `/`, `%`, `~` (infix), `**`, `{ }`, `\{ }` |
+| One space around, after, or inside | `=>`, `->`, `given`, `return`, `throw`, `yield`, `of`, `case`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `^=`, `\|=`, `&&=`, `\|\|=`, `<<=`, `>>=`, `>>>=`, `orelse`, `extends`, `implements`, `forbids`, `supports`, `throws`, `??`, `\|\|`, `&&`, `==`, `!=`, `===`, `!==`, `=~`, `!~`, `<`, `<=`, `>`, `>=`, `in`, `instanceof`, `is`, `as`, `\|`, `^`, `&` (infix), `<<`, `>>`, `>>>`, `+` (infix), `-` (infix), `*` (infix), `/`, `%`, `~` (infix), `**`, `await`, `{ }`, `\{ }`, `new` |
 | None around, after, or inside | `@`, `< >`, `::`, `++`, `--`, `+` (prefix), `-` (prefix), `!`, `~` (prefix), `&` (prefix), `*` (prefix), `...`, `?`, `.`, `?.`, `..`, `( )`, `[ ]`, `\`, `\( )`, `${ }` |
 | None before, one after | `;`, `,`, `:` (label), `:` (type) |
-| As written (a run of spaces and tabs becomes one) | `;;;`, `;;`, `:` (marker), `given`, `return`, `throw`, `yield`, `of`, `case`, `orelse`, `extends`, `implements`, `forbids`, `supports`, `throws`, `in`, `instanceof`, `is`, `as`, `await`, `new` |
+| As written (a run of spaces and tabs becomes one) | `;;;`, `;;`, `:` (marker) |
 
 The table is rendered from the parser's own operator table, and a test
 keeps the user docs' copy in step, so it lists every operator. `;;` is
@@ -132,38 +153,37 @@ language separately; until then it keeps its spacing as written.
   continued header or condition stands apart from the body after it.
   A header with no body, a block lambda's (`{ x =>`), and one whose `{`
   starts a line of its own (the break ends the header) continue by two.
-  Indentation grows two spaces per bracket level, up to 256 levels,
-  so output stays linear in the input however deep the nesting.
+  Indentation grows two spaces per bracket level, up to 256 levels;
+  deeper lines indent no further. Lines `fmt` adds (a list's items one
+  per line, a block's statements) get indentation too, so deeply nested
+  hostile input can still grow by up to that much per added line.
   *Tests:* `fmt`, `lines`.
 
+```diff
+ let ready = loaded &&
+-            checked;
++  checked;
+ outer:
+-  for (;;) { f() }
++for (;;) { f() }
+ let parse(text: String): Int
+-throws Bubble {
++    throws Bubble {
+   0
+ }
+ if (ready &&
+-  checked) {
++    checked) {
+   go();
+ }
+```
+
+With a line break right after `(`, continuations indent the usual two:
+
 ```temper
-let ready = loaded &&
-            checked;     // before
-let ready = loaded &&
-  checked;               // after
-outer:
-  for (;;) { f() }       // before
-outer:
-for (;;) { f() }         // after
-let parse(text: String): Int
-throws Bubble {          // before
-  0
-}
-let parse(text: String): Int
-    throws Bubble {      // after
-  0
-}
-if (ready &&
-  checked) {             // before
-  go();
-}
-if (ready &&
-    checked) {           // after
-  go();
-}
 if (
   ready &&
-    checked              // after, with a break after `(`
+    checked
 ) {
   go();
 }
@@ -183,26 +203,30 @@ Brackets hold blocks or lists.
 
   But a block's only statement, starting on the `{` line (after the
   header, if any) and ending on the `}` line, hugs its braces, as a
-  list's lone item hugs its brackets. Object literals are lists (S6);
-  the top level of a file or `.temper.md` code block over several lines
+  list's lone item hugs its brackets. Object literals are lists (S6),
+  and the `;`s in a `for` header don't end statements; the top level of a file or `.temper.md` code block over several lines
   has one statement per line too. *Tests:* `lines`.
 
+```diff
+-let f(): Void { a();
+-  b(); }
++let f(): Void {
++  a();
++  b();
++}
+-run { x => a(); b()
++run { x =>
++  a();
++  b()
+ }
+```
+
+This one stays, as its only statement hugs its braces:
+
 ```temper
-let f(): Void { a();
-  b(); }         // before
-let f(): Void {
-  a();
-  b();
-}                // after
-run { x => a(); b()
-}                // before
-run { x =>
-  a();
-  b()
-}                // after
 let g(): Int { do {
   a()
-} orelse 0 }     // stays: its only statement hugs
+} orelse 0 }
 ```
 
 - **S6. The author picks a list's layout** (arguments, parameters, list
@@ -226,8 +250,8 @@ let g(): Int { do {
     the item before it.
   - A list keeps its line breaks where moving one could change meaning
     or isn't the formatter's to move: a comment, a `// fmt: off` region,
-    or prose between items, an item that must end its line, or a list
-    in a string.
+    or prose between items, an item that must end its line or that
+    starts with `<` (S2), or a list in a string.
   - What kind of items they are (calls, numbers, literals) never
     matters: a table written over several lines with a trailing comma
     keeps its rows, even with a miscounted one; nothing counts items per
@@ -235,33 +259,28 @@ let g(): Int { do {
 
   *Tests:* `lists`.
 
-```temper
-f(a,
-  b);        // before
-f(a, b);     // after
+```diff
+-f(a,
+-  b);
++f(a, b);
 
-f(
-  a,
-  b
-);           // before
-f(
-  a, b
-);           // after
+ f(
+-  a,
+-  b
++  a, b
+ );
 
-f(a, b,);    // before
-f(
-  a,
-  b,
-);           // after
+-f(a, b,);
++f(
++  a,
++  b,
++);
 
-let codes = [
-    0x41, 0x42, 0x43,
-  0x44,
-];           // before
-let codes = [
-  0x41, 0x42, 0x43,
-  0x44,
-];           // after
+ let codes = [
+-    0x41, 0x42, 0x43,
++  0x41, 0x42, 0x43,
+   0x44,
+ ];
 ```
 
 ### What stays as written
@@ -277,7 +296,8 @@ let codes = [
     else one step past the line. A `:` line opening a block indents the
     lines after it one more step, up to the `:` line closing it. No
     space goes after a `:` margin. Comment lines between its lines line
-    up with its margins.
+    up with its margins. The `,`, `;`, or `)` after the string starts
+    its own line, lined up with what it ends (S4).
 
   *Tests:* `fmt`, `rules`, `comments`.
 - **S8. Comments move with the code; doc comments' framing is fmt's.**
@@ -291,51 +311,46 @@ let codes = [
     (code counting as spaces), as far as it moves, and that is spaces.
   - A doc comment over several lines, `/** ... */`, gets the usual
     frame: its star gutter one column past the `/`, inserted where
-    missing (` * `, a bare ` *` on blank lines). Text after a gutter
-    star stays as written; lines without one keep their text after the
-    doc's common indentation, read no further than two columns past the
-    gutter, so the doc's text, relative indentation included, is
-    unchanged. A `*` indented more than a line without one is a bullet,
-    part of the text.
+    missing (` * `, a bare ` *` on blank lines), a last line of only
+    stars (a box's bottom edge) kept. Its text is what the
+    compiler reads (`block_comment_content`): a `*` is a gutter only if
+    every line between the first and last has one, lined up, and any
+    other `*`, as a Markdown bullet, stays in the text after the new
+    gutter (`  * fast` becomes ` * * fast`). A doc comment that a
+    gutter would change, as one with text on its last line and none
+    between, moves as other block comments do, or stays where it is if
+    moving would change it too.
   - A doc comment on one line stays.
 
   *Tests:* `comments`, `rules`, `fmt`.
 
-```temper
-    /**
-  * Adds one.
-     *   - wraps at the top
-  */
-let inc(n: Int): Int { n + 1 }
+```diff
+-    /**
+-    * Adds one.
+-    *   - wraps at the top
+-  */
++/**
++ * Adds one.
++ *   - wraps at the top
++ */
+ let inc(n: Int): Int { n + 1 }
 
-/**
-  Adds two.
-    - wraps at the top
-*/
-let add2(n: Int): Int { n + 2 }
-```
-
-becomes
-
-```temper
-/**
- * Adds one.
- *   - wraps at the top
- */
-let inc(n: Int): Int { n + 1 }
-
-/**
- * Adds two.
- *   - wraps at the top
- */
-let add2(n: Int): Int { n + 2 }
+ /**
+-  Adds two.
+-    - wraps at the top
+-*/
++ * Adds two.
++ *   - wraps at the top
++ */
+ let add2(n: Int): Int { n + 2 }
 ```
 
 - **S9. `// fmt: off` … `// fmt: on`** keeps lines exactly as written.
-  Each marker is that exact comment on a line of its own. The region
-  ends at its `// fmt: on` or where the brackets around it close,
-  whichever is first, or else at the end of the file or `.temper.md`
-  code block. *Tests:* `off`.
+  Each marker is that exact comment on a line of its own, indented like
+  any comment; a `// fmt: on` with no region to end is an ordinary
+  comment. The region ends at its `// fmt: on` or where the brackets
+  around it close, whichever is first, or else at the end of the file
+  or `.temper.md` code block. *Tests:* `off`.
 
 ```temper
 // fmt: off
@@ -359,7 +374,9 @@ let sizes = [
 
 ### Literate files
 
-- **S11. In `.temper.md`, only Temper code blocks change.** Each is laid
+- **S11. In `.temper.md`, only Temper code blocks change,** those the
+  compiler reads as code (indented, untagged, or tagged `temper` but not
+  `inert`). Each is laid
   out from its own margin (its fence's indentation, or four columns past
   its list item), and consecutive blocks continue each other's brackets.
   A line whose move could turn it into prose or end its block (indented
@@ -378,16 +395,15 @@ Worked out while building it, on
   layout survive, and reads the parse tree for structure: which
   operators are infix, where lists, headers, and statements begin and
   end. It never reprints code from the tree. It runs in time linear in
-  its input, on one file's parse, with no typing or
+  its output, on one file's parse, with no typing or
   imports.
-- **Safety check for comments (S1, S8):** other comments compare line by
+- **Safety check for comments (S1, S8):** comments compare line by
   line without trailing space and the indentation their later lines all
-  share exactly, so they may move together, not apart. A doc comment
-  compares as its text: each line after its gutter star and one space,
-  or after the common indentation, by the same reading that frames it,
-  so an added or lined-up gutter passes and any other change is
-  refused. That keeps relative indentation, stricter than trimming
-  each line.
+  share exactly, so they may move together, not apart, which keeps
+  relative indentation, stricter than trimming each line. A doc comment
+  over several lines compares as the compiler reads it
+  (`block_comment_content`), the same reading fmt frames it from, so an
+  added or lined-up gutter passes and any change to the doc is refused.
 - **S5's are the only line breaks added** outside lists, and few lines
   change by them (`class X extends Special {}; new X()` in std's regex,
   now split); authors already put only a function literal's header on
@@ -403,12 +419,16 @@ Worked out while building it, on
   line and the cursor stays put in editors that don't minimize edits
   themselves.
 - **Writing files:** each is written whole or not at all, to a new file
-  beside it with its permissions, then swapped in. Hard-linked files, and
-  directories that can't take a new file, are written in place. A
+  beside it with its permissions, then swapped in. Hard-linked files,
+  files with another owner or group than a new file gets, and files in
+  directories that can't take a new file are written in place. A
   read-only file is an error. One file's problem doesn't stop the rest.
+  On Windows, a file's own access control lists aren't kept by the swap
+  (best effort).
 - **What directories skip:** `temper.out`, `temper.keep`, hidden
-  directories, what `.gitignore` and `.temperignore` list, and symbolic
-  links, so a link can't make `fmt` write outside. `--ignorefile FILE`
+  directories, what `.gitignore` and `.temperignore` list, anything but
+  regular files (a named pipe would hang a read), and symbolic links, so
+  a link can't make `fmt` write outside. `--ignorefile FILE`
   adds gitignore patterns; files named on the command line are formatted
   anyway.
 - **Editors:** refusals are shown, except syntax errors, which
@@ -444,7 +464,8 @@ Worked out while building it, on
   linear in the input, so formatting on save is instant in practice; a
   test checks the linear growth.
 
-**Measured impact:** over the compiler's repository as it was before
+**Measured impact** (as of 2026-12-01, before the latest spacing
+rules): over the compiler's repository as it was before
 `fmt` (core and std, tests, and the docs' examples) and six libraries,
 about 82,000 lines of Temper, about 1% of lines change (883). By kind:
 
@@ -495,7 +516,7 @@ about 82,000 lines of Temper, about 1% of lines change (883). By kind:
 |---|---|
 | Honor `.editorconfig`, even in an ancestor? | No: there are no options for it to set. Line endings already follow the file, and files are always UTF-8. |
 | Long-line wrapping? | Not in this RFC (see "No width"); a width-driven engine was tried and dropped here, and a future RFC can revisit it. |
-| `<` spacing and lexing? | Space before `<` always stays as written. |
+| `<` spacing and lexing? | Whether there's space before `<` always stays as written (a run becomes one). |
 | Re-lex to check for no changes? | Yes, and more: tokens, comments, and parse tree are compared before writing. |
 | A mode that fails when formatting isn't a no-op? | `--check`, used in this repository's CI. |
 | Format only a diff's changed lines? | Not on the command line. The language server formats ranges; see Future options. |

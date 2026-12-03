@@ -57,15 +57,17 @@ tracked beside this RFC.
 - **L2. A branching value with nothing wanted has its branches' common
   type.** An `if`, `when`, `orelse`, or `catch` value whose branches
   share no narrower type, used where nothing is wanted, is their least
-  common supertype: `AnyValue`, or `AnyValue?` if a branch may be null,
-  as Kotlin Temper's solver finds it. If a branch's type is
-  `@mayDowncastTo(false)`, where no `is` or `as` could recover it from
-  the supertype, it's an error asking for a declared type instead.
-  Today such a value is unknown and every backend stops at it. *Tests:* `"${if (c) { 1 } else { "a" }}"`,
-  `let x = if (c) { 1 } else { "a" }` then `"${x}"`, and `"${f()
-  orelse "none"}"` with `f(): Int throws Bubble`, each built and run on
-  all backends. And a branch of a `@mayDowncastTo(false)` type joined
-  with another: the error.
+  common supertype (`Animal` for a `Dog` and a `Cat`; with `?` if a
+  branch may be null), as generic calls already join their bindings.
+  If that supertype is above a `@mayDowncastTo(false)` type (`Int32`,
+  `String`, `List`, and the other final builtins), so no `is` or `as`
+  could recover a branch from it, it's an error asking for a declared
+  type, the same rule and message as a generic call's join. Today such
+  a value is unknown and every backend stops at it. *Tests:* `let x =
+  if (c) { dog } else { cat }` then `x is Dog`, built and run on all
+  backends; `"${if (c) { 1 } else { "a" }}"` and `"${f() orelse
+  "none"}"` with `f(): Int throws Bubble`, each the error; the same
+  with a declared type, accepted.
 - **L3. Evaluation never changes typing.** Typing reads only static
   types and syntactic constants (a literal, or a `let` of one, as the
   dead-branch and division checks read them today); compile-time

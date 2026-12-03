@@ -646,6 +646,13 @@ own tests already reference MSTest themselves.
 
 ## 6. XML docs
 
+**Update (2026-12-03), from RFC 667's prototype:** C# writes every
+fun interface as `Func`/`Action`, following the Framework Design
+Guidelines, so a callback's name and its parameters' names live only in
+XML docs. The prototype adds `<param>` docs for callback parameters
+first; documenting everything a Temper doc comment covers, as below, is
+still this RFC's to finish.
+
 **Today.** No doc comments are emitted: Temper's `/** … */` comments
 and the libraries' literate prose are both dropped (`/** A labeled
 thing, with optional parts. */ export class Labeled` gives a bare

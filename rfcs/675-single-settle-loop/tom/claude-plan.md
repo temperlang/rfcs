@@ -220,6 +220,27 @@ What stands out:
   first (Linux `perf` is approved, not installed), and the library
   cache.
 
+## Speed aspirations
+
+Tom's goal (2026-12-03): a frontend several times faster than today,
+without uglier code or much more memory, simplicity first. Estimates
+from the phase timings above (Kelpto's four libraries, 393 ms), not
+yet profiles:
+
+| Where | Share today | Plausible gain | How |
+|---|---|---|---|
+| Parsing and loading | ~30% | 2× or better on this share | a focused parser pass (about 8 MB/s today) |
+| Typing's extra walks | ~25% | most of it | chunk 2's single walk, with fewer lines as its gate |
+| Settling dependencies per importer | ~2× extra work in multi-library builds | ~2× there | the library cache, settling each library once |
+| tmpl | ~20% | unknown | not yet studied |
+| Editor re-settling | whole library per edit | 10× or more | per-declaration queries (chunks 4 and 5), re-settling only what an edit touches |
+
+So about 2× for one library, 3 to 4× for multi-library builds, and an
+order of magnitude for editors, each by replacing or simplifying code
+rather than adding layers. Every change reports lines and peak memory;
+a speedup that grows code, memory, or complexity much isn't taken.
+Profiles (perf or similar) should confirm the hot spots first.
+
 ## Compatibility
 
 - L4 is the bar: identical settled trees, diagnostics (as a set),
@@ -342,3 +363,315 @@ within the loop; 4 to 6 follow in order, as the architecture comparison
 recommends. The two beside can go in parallel with 2 and 3, in other
 worktrees. Later, with the language server: recording queries' reads
 and stable keys, for incremental re-settling.
+
+## Chunk 1: results (2026-12-03)
+
+Branch `single-settle-loop`, off main `9672d646`. S3 is planned below
+and lands later, when the fewest branches that change expected
+diagnostics are open.
+
+- **C4:** `temper build|test|run --timings` and `run-temper --timings`
+  print each library's phases to stderr when the command ends
+  (`temper_frontend::timings`; docs/tools/cli.md, "Timings"). Rows are
+  `load`, `set up`, `expand` and `type` (with steps and items forced),
+  `between rounds`, `check`, `later checks`, `record types`,
+  `assert messages`, `order`, `autoescape`, `tmpl`, `validate`, and per
+  backend `interface` and `translate`, then a total.
+- **S5:** the engine keeps waiting items in an ordered set and forces
+  its first. It no longer walks wait chains, and a forced item stays in
+  its fact's waiter list, which publishing skips, instead of being
+  removed with a `retain`. Output is identical (all goldens, the settle
+  cases, and `libdiff` on the six libraries). `let aN = bN; let bN = aN;`
+  ×4,000: round 2 took 4.3 s before and takes 14 ms now; settling, load
+  included, takes 86 ms (best of 5). Many items forced on one fact
+  (engine alone) were quadratic through the `retain`: 5,000 items took
+  0.3 s and 20,000 4.7 s in debug, and now take 27 and 84 ms.
+  `settling_time_grows_linearly` (temper-frontend `tests/linear_time.rs`)
+  pins both. When robustness-checks merges, its temper-driver
+  `building_time_grows_linearly` should sit beside this test. The two
+  can't merge into one: the driver test asserts no errors.
+- **Other recovery and scaling costs found** (not forcing; filed as
+  to-dos):
+  - `Scopes::type_symbol` follows `let a = b` alias chains with a list
+    of those passed, once per use of a name, so a long chain of value
+    lets is checked in about cubic time. A cycle of 200 takes 1 s in the
+    check walk, and one of 1,000 takes minutes. An acyclic chain is
+    quadratic. This is t1420.
+  - Round 1 grows faster than linearly in a module's top-level
+    declarations: four times as many, at 8,000 and 32,000, take 6 to 12
+    times as long. The likely cause is the passed-lookups scan in
+    `declare`, which the internals page lists. This is t1421.
+  - Forced types that aren't memoized (the plan's *Risks*) didn't show
+    up as a cost here: a forced read returns unknown at once.
+
+### Baselines, the gates for chunk 2
+
+These are medians of 7 runs of a release
+`temper build --timings -b js -o OUT` on the chunk 1 branch, with
+ranges in brackets, in ms. The machine was shared with another agent's
+C++ tests (load about 5), so absolute times run about 1.5 to 2 times
+the quiet-machine figures in *Measurements*. Gate on ratios measured
+back to back, not on these absolutes.
+
+*Settle* is `set up` through `autoescape`, with parsing left out.
+*Walks* is `check` + `later checks` + `record types`, which chunk 2's
+`type_unit` replaces.
+
+| Library (as built) | load | expand | type | walks | settle | tmpl + validate | translate js |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| std (checkout, built alone) | 22 | 5.6 | 16.0 | 31 [27–39] | 55 | 15 | 26 |
+| kelpto-core | 20 | 4.4 | 0.7 | 9.5 | 16 | 9 | 15 |
+| kelpto-html | 79 | 25 | 3.2 | 66 [46–82] | 103 | 33 | 52 |
+| kelpto-md | 120 | 45 | 6.9 | 94 [67–124] | 162 | 60 | 106 |
+| kelpto (all four) | 202 | 69 | 24.2 | 179 [133–237] | 296 | 5 | 8 |
+
+Steps are the same on every run: std 8,532 and 188, kelpto-core
+12,938 and 273, kelpto-html 47,904 and 1,246, kelpto-md 76,518 and
+2,476, and kelpto 115,306 and 3,606, with none forced.
+
+Round 2's fixed cost of about 7 ms (*Measurements*) comes once per
+process, in whichever library settles first: std built alone pays 16 ms
+for 188 steps, but std after the Kelpto libraries pays 0.4 ms. So
+compare `type` only between runs in the same order.
+
+### S3: sorted diagnostics, the plan
+
+**Where.** Sort once, where a settle ends. In `settle()`, after
+autoescaping, which adds diagnostics, sort `lib.diagnostics`. For a
+growing session (`Incremental`, the REPL), sort only the slice the round
+added, from the length it had when the round began, since earlier
+inputs' diagnostics are already printed. Config settling goes through
+`settle()`, so it is covered. Every writer reads the sorted list:
+`print::write_diagnostics`, `write_located_diagnostics`,
+`log::write_json_diagnostics`, `Reported::new_diagnostics`, the
+language server, and wasm. Nothing else changes. Sorting where the
+diagnostics are made would tie the order to the scheduler again, which
+S3 is meant to stop.
+
+**Key.** Use a stable sort by `(span.start, span.end)`, so the original
+order breaks ties. Spans are offsets into the library's files laid end
+to end in the order they were added, so `start` orders by file and
+then by position. For the same start, the shorter span is the deeper
+node, so it comes first. Two diagnostics at the same span keep the
+order they were reported in, which is today's order. A diagnostic with
+no position (`Span::default()`) sorts first.
+
+**Tests.** First, a settle case with an expansion error after a type
+error in one file. It prints the type error first today and the
+expansion error first after the change. Second, the fuzzer's "same
+output twice" check, plus a new check that each case's diagnostics
+come out sorted.
+
+**Churn.** On main, 24 of the 133 cases that have two or more
+diagnostics list them out of position order:
+
+| File | Cases |
+|---|---:|
+| builtins | 8 |
+| types | 6 |
+| class-types | 3 |
+| classes | 2 |
+| autoescape, flow, run | 1 each |
+| settle-std (json, namespaces) | 1 each |
+
+Tests that compare whole diagnostic text may change too: library_tests,
+the tempest CLI tests that use `assert_eq!` on stderr, LSP, wasm, REPL,
+and the Kotlin funtests' expected diagnostics, if they compare in
+order.
+
+**Landing, and how other branches catch up.**
+
+1. Commit the sort, with the one case above, on its own.
+2. Regenerate expected outputs in a separate commit, made only by
+   `UPDATE_SNAPSHOTS=1`, which settle, to_tmpl, and repl tests support:
+
+   ```
+   UPDATE_SNAPSHOTS=1 cargo test -p temper-frontend --test settle --test to_tmpl --test repl
+   ```
+
+   Check that the diff only moves lines: as sorted multisets of lines,
+   each changed case's old and new outputs are equal. A small script in
+   compat can check this.
+3. A branch merging main afterwards resolves conflicts in `.cases` files
+   by taking its own side, then reruns the same `UPDATE_SNAPSHOTS=1`
+   command. The order comes from the code, so regenerating gives the
+   right result whichever side's lines were kept. Then the same
+   moved-lines-only check, run against the branch's own pre-merge
+   outputs, shows the merge added no real change.
+4. Fix inline expectations outside the snapshot files by hand. They are
+   few, and most use `contains`.
+
+**When.** S3 should land when error-custom-kinds, error-option-zero,
+named-fun-types, and robustness-checks have merged, or right before the
+next of them merges, so that each later branch pays only step 3.
+
+## Library cache: design (2026-12-03)
+
+The "beside" chunk, on branch `single-settle-loop`. Measured on Kelpto
+main (ten libraries in one work root, `temper build -b js`): every test
+library loads and settles all four Kelpto libraries again, so `load`
+alone adds to about 1.3 s of the build's 4.6 s, and the four Kelpto
+libraries settle seven times each. Peak RSS is 105 MiB.
+
+**Today.** `temper build` and `temper test` loop over the work root's
+libraries. For each, `project::load_library` makes a fresh `Library`
+arena, parses its files, and `load_imports` parses every module it
+imports, std's and other libraries', into the same arena; `settle`
+settles all of it as one; then `to_tmpl` (build) or the interpreter
+(test) reads the `Settled`, which is dropped before the next library.
+std's own program is a separate settle (`stdlib::program`). Nothing is
+shared but the `Sources` reader. `Reported` already prints each
+diagnostic once, under the library whose file it's in, by file, span,
+and message.
+
+**Why not hand importers an `Arc`'d interface.** A settled library is
+not separable from its importers' arena: names resolve to `NodeId`s,
+symbols, and scopes of one tree, typing keys on them, and tmpl and the
+interpreter follow them into imported modules' bodies. Sharing an
+immutable settled library across arenas needs library-qualified ids in
+scopes, typing, tmpl, and the interpreter: the right long-term shape
+(and the hybrid's "interface is the exported declarations' query
+results"), but a rewrite of every consumer, not a cache.
+
+**What instead: one growing arena per build.** The REPL already settles
+a library a round at a time (`settle::Incremental`): each round settles
+only the modules added since the last, against those settled before,
+because the loop's facts are monotonic. A build uses the same machinery
+with modules instead of inputs:
+
+1. A `LibraryCache` holds one `Incremental` per process (per `build` or
+   `test` call).
+2. For each library, in the order found, its own files that aren't
+   loaded yet are added, then `load_imports` adds only modules not yet
+   loaded, and one round settles what's new. Std's modules and other
+   libraries' are parsed and settled once, in the round of the first
+   library that needs them.
+3. The library's view is its own modules and what they import,
+   transitively, in the order today's `run_order` gives (a depth-first
+   walk from its own modules in file order), lent as a `Settled`, as
+   `Incremental::view` lends one to the REPL's interpreter. `to_tmpl`,
+   the interpreter, and `Reported` read only that.
+4. tmpl finds the library's own root by its name, not by the arena's
+   first file.
+
+**What's mutated after settling.** Checked each stage: `to_tmpl`,
+`interface`, translation, `Reported`, and the interpreter take
+`&Settled`; `test_library` only clears imported modules' `tests` in its
+own copy of the module list. Inside a settle, autoescaping rewrites
+nodes and `sort_top_levels` reorders a module's top levels: both stay
+in the round, applied only to its new modules (a module's plans depend
+only on modules before it in run order, which is why today's
+per-importer copies agree). The REPL, the language server, wasm, and
+`run` keep their own arenas and don't change.
+
+**Not shared** (settled alone, as today): core and std when they are
+the library being built (they set `core_root`/`std_dir`, which change
+how std paths resolve), and a library whose module was loaded earlier
+with a different file set than its own (an ignore file can leave a file
+out of the library but not out of an import). Both are rare; they cost
+time, never correctness.
+
+**Key** (what a future watch compares; not stored now). A session's
+settling depends on the work root's library list, std's and core's
+roots, and the test server port: those are fixed per process, so one
+session per build. Within it, a library's result depends on its config,
+its files' text, and its dependencies' results; so its key is (name,
+root, config hash, file hashes, dependency keys).
+
+**Lifetime and memory.** Per process; dropped when the command ends.
+The arena holds each module once: for Kelpto, about as much as today's
+biggest single library (a test library holds all four Kelpto libraries
+and std) plus the other test libraries' own modules. Parse trees are
+kept as today (`File::parsed`, which diagnostics and source text read).
+Peak RSS is measured below; a work root of many unrelated big libraries
+could grow toward their sum, where today it's their maximum.
+
+**Invalidation for a future `watch`.** The arena is append-only, so a
+library can't be dropped from it alone. With rounds in dependency
+order, a watch could rewind to a checkpoint before the first changed
+library's round and settle that round and every later one again, or,
+first, simply start a new session on any change (each library still
+settled once per rebuild). The per-library key above says which
+libraries changed; nothing in the cache prevents either.
+
+### Library cache: results (2026-12-03)
+
+Built as designed (`temper_frontend::library_cache`). Two things were
+needed beyond the design above:
+
+- **Configs aren't part of an imported root module.** `load_imports`
+  loaded a library root's `config.temper.md` into its root module, so
+  an importer saw the config's exports (`import("../a")` gave `name`),
+  while the library itself didn't. Kotlin and `find_libraries` treat a
+  config as a module of its own, so imports now skip it too. Without
+  this, no library with files in its root could be shared.
+- **Freeing finished rounds.** A one-shot settle drops its engine; a
+  growing session kept every item and parse tree, which put Kelpto's
+  peak at 155 MiB. A round that finishes now frees its items, and the
+  cache keeps only each file's text, not its tokens and parse tree.
+
+Medians of 3 to 5 runs, release `temper build --timings -b js`, back to
+back with main; *frontend* is `load` through `autoescape`, summed over
+libraries (std's own program included).
+
+| Build | steps | frontend (ms) | process CPU (s) | peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| Kelpto, four libraries, before | 269,204 | 713 | 2.03 | 59 |
+| Kelpto, four libraries, after | 127,825 | 358 | 1.70 | 50 |
+| Kelpto main, ten libraries, before | 962,530 | 2,235 | 3.68 | 103 |
+| Kelpto main, ten libraries, after | 327,044 | 685 | 2.17 | 101 |
+
+The gate (the four-library frontend about halved) holds. The other
+five showcase libraries have one library each that imports nothing
+local, so the same steps and time; peak RSS moves by -2.4 to +2.5 MiB
+(the session's tables live until translation). `libdiff` on all six:
+identical. Code: `library_cache.rs` 185 lines (a third of them docs),
+plus about 280 lines added and 60 removed elsewhere in `src`.
+
+### Library cache: one path (2026-12-03)
+
+Every library now goes through the cache, and so does std's own
+program. Nothing settles alone with `settle(load_library(…))` any more,
+except the language server.
+
+- **std's program** (`stdlib::program_in`) is a round of the shared
+  session (`LibraryCache::with_std`). Its view is std's six modules,
+  in the order the old standalone settle gave, so the program is the
+  same: `std_program_shares_the_cache` checks this, and so do the
+  goldens. `stdlib::program` is that round in a fresh cache.
+- **Core or std as the library built, and a library an ignore file
+  splits**, each take a session of their own, keyed by the library's
+  root, but through the same rounds. They can't share: core and std set
+  `core_root`/`std_dir`, which changes how every std import in the
+  arena resolves, and an import loads a whole directory, so a split
+  module would be a different module under the same directory. Each
+  gets the output it had alone (`core_and_std_settle_as_alone`,
+  `ignored_files_settle_as_alone`).
+- **`run`** settles its library through a fresh cache.
+- **`build` drops the cache** once std's program is made, since
+  translating needs only the programs.
+- **Not moved:** the language server reads each file's comments, which
+  the cache drops, and only gains from a cache that lives across
+  edits, which needs the `watch` invalidation above. The playground
+  compiles one input against std and would gain only the same way.
+
+Medians of 3 to 5 runs, back to back with the cache commit, release
+`temper build --timings -b js`, on a busy machine. Every build takes
+703 fewer steps: std's `testing` module, which the libraries had
+already settled, no longer settles again. Frontend time moved within
+noise. Peak RSS:
+
+| Build | before (MiB) | after (MiB) |
+|---|---:|---:|
+| Kelpto main, ten libraries | 101.5 | 101.3 |
+| Argmas | 32.2 | 27.0 |
+| Chromarite | 19.6 | 19.8 |
+| Hrefine | 65.9 | 65.7 |
+| Ordable | 19.7 | 19.6 |
+| Wherewith | 41.5 | 34.8 |
+
+Kelpto's peak comes while settling its test libraries, so dropping the
+cache before translation doesn't lower it. `libdiff` on all six shows
+only `.temper-manifest` changed, as for the cache. Code in `src`: 125
+lines added and 106 removed. The dead `test_library`, `stdlib::library`,
+and `program_of` are gone. Three new tests were added.
