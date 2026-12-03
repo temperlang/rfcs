@@ -24,6 +24,10 @@ This proposes a way of providing service discovery using non-generic, non-sealed
 identifiable via their *qname* as a way to provide access to externalities which is readily met by host language
 environments, provides for host-language customization, and might allow for substitution during testing.
 
+tjp: I was just imagining that host code could use hooks we provide to init different implementations,
+but standardizing things at the temper level, like how to provide test randoms, might encourage things
+like what's in this rfc draft.
+
 ## Background
 
 ### Taming intrinsically non-deterministic externalities during testing
@@ -40,6 +44,8 @@ reproducing problems seen during PRNG-driven testing.
 // Define an interface with an API that allows interacting with the externality.
 // Clock has no parameters, so the QName "//foo-library/type Clock" uniquely
 // identifies it.
+// tjp: What does `@imu` mean here when it's clearly not imu?
+// tjp: What Clock is it forbidding?
 export @imu interface Clock forbids Clock {
   getTime(): Int64;
 }
@@ -78,6 +84,8 @@ defeats that.
 This proposal should allow some externalities to be exposed globally but is not meant
 to suggest that all should.  *argv* should not.  Some should be passed around as needed.
 
+tjp: Not that we can block access to global argv in host code for languages that have it.
+
 
 ## Proposal
 
@@ -114,7 +122,7 @@ let x = linkToService<FooInterface>("//foo/FooInterface");
 
 `linkToService` should not be available by name.  Calls to it only come from this
 `import` desugaring.  If we cannot determine a QName for `FooInterface` early, perhaps
-because the interface is definted in the same module, we can leave the string argument off,
+because the interface is defined in the same module, we can leave the string argument off,
 and after QNames are assigned fill in the blank.  The fact that the call has an explicit
 type actual allows us to type linkToService whose signature is `<T>(String): T throws Bubble`.
 
@@ -154,6 +162,8 @@ class DiscoveryService {
   public static runProviding<T>(type: Type, impl: T, body: () => Void throws Bubble): Void throws Bubble;
 }
 ```
+
+tjp: Details of how to provide or implement a DiscoveryService are unclear to me right now.
 
 Type inputs to calls cannot survive translation so we might need to special case
 these calls to check that the type argument is compatible with the type parameter and

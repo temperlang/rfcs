@@ -69,12 +69,14 @@ iterator's `map` that stores `f`. So:
 - **On the parameter** (Swift style) suits escaping. Fields, globals,
   and returns are always escaping, so only parameters (and locals bound
   from them, inferred) need it.
-- **Inferred** works for private functions; exported signatures should
-  state it, since it changes host types in Rust and C++.
+- **Inferred** works for private functions. Exported functions are
+  different: see [below](#exported-functions-and-host-compatibility).
 
 Following the README's strict defaults (`let` is `const`, fields are
 `private`), parameters of fun interface type would be non-escaping
-unless marked `@escaping`. The migration is small. Counting, by grep,
+unless marked `@escaping`, as a rule Temper checks inside the library;
+what that may change in host signatures is limited, as the next section
+says. The migration is small. Counting, by grep,
 function-typed parameters (`name: fn (…)` and `@fun interface` types)
 in core, std, Argmas, Chromarite, Hrefine, Kelpto, Ordable, and
 Wherewith on today's sources, and reading each body: about 38
@@ -115,15 +117,26 @@ Escaping functions shouldn't thereby become sendable.
 
 ## Exported functions and host compatibility
 
-Inferring the marker is safe only where nobody outside the library
-depends on it. For an exported function, whether a callback escapes
-becomes host API: a Rust signature taking `&dyn Fn` instead of
-`Arc<dyn Fn + Send + Sync>`, or a C++ capture by reference, changes what
-host code can pass and keep. So the compiler shouldn't switch an
-exported parameter to a borrow by inference: exported functions state
-it (non-escaping by default, `@escaping` to opt in), and a change either
-way is a compatibility change, recorded like other API (RFC 677).
-Private and internal functions can be inferred freely.
+Temper can't impose borrows on host code. An exported function's
+host signature is API: a Rust signature taking `&dyn Fn` instead of
+`Arc<dyn Fn + Send + Sync>`, or a C++ parameter a caller must keep
+alive, changes what host code can pass, store, and keep compatible,
+and it would change again whenever a library adds or drops a marker.
+So:
+
+- **Exported and public functions keep host-escaping signatures**
+  (`Arc<dyn Fn …>` in Rust, `std::function` by value in C++), whatever
+  their markers say. Non-escaping is then a promise Temper checks
+  inside the library (the function doesn't store, return, or send the
+  callback), not a different host type, so host code sees no change
+  and the marker can change without breaking it.
+- **The payoff lands inside the library:** private and internal
+  functions, inferred or marked, can take borrows (`&dyn Fn`, `[&]`
+  captures), and an exported function can forward to an internal one
+  that does.
+- A host-facing borrow could come later as an explicit, separate
+  opt-in for performance-critical APIs, recorded as API (RFC 677), not
+  as a consequence of the default.
 
 ## Toward general borrows
 
@@ -141,8 +154,10 @@ reuse them for other types later.
 
 The README lists three markers: `@fnEscapes`, `@called`, and
 `@calledMany`. The minimal useful version is just one: **non-escaping
-by default for parameters, `@escaping` to opt in.** It's checked
-locally, its migration is at most 4 edits, and it pays off in Rust and C++.
+by default for parameters, `@escaping` to opt in**, checked inside the
+library and never changing exported host signatures. It's checked
+locally, its migration is at most 4 edits, and it pays off in Rust and
+C++ for internal calls.
 
 `@called` (at least once) is harder. Proving that every path calls
 the function, with no failure first, is real flow analysis, and Kotlin
