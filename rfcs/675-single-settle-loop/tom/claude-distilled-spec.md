@@ -4,14 +4,20 @@ By Claude Code (Claude Opus 5.5), 2026-12-02, for
 [#675](https://github.com/temperlang/temper/issues/675). Builds on
 [initial thoughts](claude-initial-thoughts.md); the measurements,
 today's phases in detail, and the chunked plan are in
-[claude-plan.md](claude-plan.md). A draft for Tom; nothing here is
-decided.
+[claude-plan.md](claude-plan.md), and the choice of architecture in
+[claude-architecture.md](claude-architecture.md). A draft for Tom.
+Tom answered its open questions and approved the architecture overall
+(2026-12-02); rules marked *pending* wait on his answers to the
+[architecture's open questions](claude-architecture.md#open-questions-for-tom)
+(AQ1 to AQ5 below).
 
 Scope, as Tom set it (2026-12-02): unify settling and typing where
 that's simpler and faster, improve the frontend's compile-time
 interpreter, and look for a faster or simpler frontend overall.
 
-Tests don't exist yet; each rule names the tests it would need.
+Tests don't exist yet; each rule names the tests it would need, and
+the [plan's rules table](claude-plan.md#rules-by-chunk) says which
+chunk brings it.
 
 ## In one paragraph
 
@@ -52,11 +58,14 @@ tracked beside this RFC.
   type.** An `if`, `when`, `orelse`, or `catch` value whose branches
   share no narrower type, used where nothing is wanted, is their least
   common supertype: `AnyValue`, or `AnyValue?` if a branch may be null,
-  as Kotlin Temper's solver finds it. Today such a value is unknown and
-  every backend stops at it. *Tests:* `"${if (c) { 1 } else { "a" }}"`,
+  as Kotlin Temper's solver finds it. If a branch's type is
+  `@mayDowncastTo(false)`, where no `is` or `as` could recover it from
+  the supertype, it's an error asking for a declared type instead.
+  Today such a value is unknown and every backend stops at it. *Tests:* `"${if (c) { 1 } else { "a" }}"`,
   `let x = if (c) { 1 } else { "a" }` then `"${x}"`, and `"${f()
   orelse "none"}"` with `f(): Int throws Bubble`, each built and run on
-  all backends.
+  all backends. And a branch of a `@mayDowncastTo(false)` type joined
+  with another: the error.
 - **L3. Evaluation never changes typing.** Typing reads only static
   types and syntactic constants (a literal, or a `let` of one, as the
   dead-branch and division checks read them today); compile-time
@@ -66,10 +75,19 @@ tracked beside this RFC.
   whose condition calls a constant function isn't folded for typing.
 - **L4. Nothing else changes.** Every program accepted today is
   accepted, every error reported today is reported, and generated code
-  is identical, except where L1 and L2 say otherwise and for the order
-  of diagnostics (S3). *Tests:* every settle case, golden, and
+  is identical, except where L1, L2, and C6 say otherwise and for the
+  order of diagnostics (S3). *Tests:* every settle case, golden, and
   functional test unchanged but for those; the showcase libraries'
   output identical.
+- **L5. A hidden receiver leaves bare words lexical** (once RFC 660
+  lands; *pending AQ5*). In a block with an implicit receiver, a bare
+  word resolves against the receiver's members once the receiver's type
+  is known, waiting for it (S7). When an error elsewhere hides that
+  type, bare words in the block resolve lexically only, and nothing more
+  is reported for them, as for L1's unknown places. *Tests:* a block
+  passed to an undeclared callee whose bare word names a local gives
+  the callee's one error; the same word resolves to the member once the
+  callee is declared.
 
 ### Settling: how the compiler behaves
 
@@ -116,12 +134,29 @@ tracked beside this RFC.
   type or signature before its unit has expanded waits for it. The debug
   check that no step reads a node a later step rewrites covers typing
   too. *Tests:* the fuzzer, in debug, on every settle and grammar case.
+- **S7. Macros may ask for facts and wait.** A macro may ask for a
+  declaration's type or signature (and, with RFC 660, a receiver's
+  members); it waits until that's known while other work goes on. If it
+  can't become known (an error or a cycle), the macro gets "unknown",
+  as a forced item does (S4), and reports its own error or nothing.
+  *Tests:* a test macro (test builds only) that reads the type of a
+  declaration later in the file; the same macro reading an erroneous
+  declaration's type gives only that declaration's error.
+- **S8. A cycle is an error, never a hang.** When facts depend on each
+  other in a true cycle, settling ends it with an answer per kind of
+  fact. A type in a cycle is unknown, with an error at the cycle's
+  earliest member by position. Purity and effective `@imu` (C5) are
+  assumed within the cycle, and each member is still checked under that
+  assumption (*pending AQ3*). *Tests:* the existing type-cycle cases
+  unchanged; a type cycle a macro asks into (S7); two mutually
+  recursive pure functions inferred pure, and the same pair with one
+  `print` inferred impure.
 
 ### Compile-time evaluation
 
 - **C1. One evaluator, run on demand from the loop.** Contextual
-  autoescaping, configs, and any macro or fold that needs a value ask
-  one entry point, which waits until the functions it runs have been
+  autoescaping, configs, `doPure` (C6), and any macro that needs a
+  value ask one entry point, which waits until the functions it runs have been
   checked and then runs them in the interpreter, borrowing the
   library's state rather than taking it apart. Nothing runs unless
   asked. *Tests:* a function never asked for is never lowered (a count
@@ -130,10 +165,12 @@ tracked beside this RFC.
   code, core, std's pure modules), the budgets (steps, bytes, call
   depth), and "refused means left to run time" stay as they are; a
   failure or an exhausted budget is an error at the use that asked, and
-  the build goes on. *Tests:* `compile_time_allowlist`; a runaway
-  constant with an error at its use and the rest of the library built.
-- **C3. Only safe results are kept.** A result replaces code only if
-  it's immutable and the same value run time would give (the
+  the build goes on: a runaway is never a hang. *Tests:*
+  `compile_time_allowlist`; a runaway constant with an error at its use
+  and the rest of the library built.
+- **C3. Only safe results are kept.** A result replaces code (as
+  autoescaping's plans do; never `doPure`'s, C6) only if it's immutable
+  (effectively `@imu`, C5) and the same value run time would give (the
   2026-10-22 rule); closures a run made never leak into the tree.
   *Tests:* the folded `for … of` case; a mutable result left to run
   time.
@@ -141,6 +178,39 @@ tracked beside this RFC.
   kind of work, once there's one loop), steps, items forced, and
   compile-time evaluations: calls, steps, and functions lowered. Not a
   diagnostic. *Tests:* the flag on a small library prints each label.
+- **C5. Purity and immutability are inferred, not declared.** A
+  function is *effectively pure* if, given what it calls, it only
+  computes and creates objects: it assigns no binding declared outside
+  it, mutates no object it didn't create, prints nothing, and calls
+  only effectively pure functions (connected ones only where marked
+  pure, as std's pure modules are). A type is *effectively `@imu`* if
+  its values can't change once made: every field a `let` of an
+  effectively `@imu` type, and for an interface, every subtype too
+  (so it's sealed). Both are used only by compile-time evaluation:
+  purity says which blocks and functions it may run where asked (C1,
+  C6), and `@imu` which results it may keep (C3). Neither shows in
+  types or the API, changes typing (L3), or is an error by itself.
+  Calls aren't evaluated just because they could be; only where asked
+  (*pending AQ4*). Cycles: S8. *Tests:* small pure and impure functions
+  (a `print`, an outside `var` assigned, a passed-in list mutated) and
+  classes with and without a `var` field, checked through C6.
+- **C6. `doPure` is evaluated early and still runs.** `doPure { … }`
+  gives its block's value, as calling the block would. Once the block
+  has settled, if it's effectively pure (C5) and C2 allows it, it's
+  evaluated at compile time, so macros (S7) and other compile-time uses
+  can read its value. Generated code is unchanged: the `doPure` wrapper
+  is erased and the block's code kept (just its expression when the
+  block only computes one), so it's computed at run time; the value is
+  never folded into output. A block that isn't pure, is refused, or
+  fails isn't an error (run time fails the same way); one that runs
+  out of budget is an error at the `doPure`, and the build goes on.
+  This matches Kotlin Temper's `DoPureFn`, which evaluates the block
+  during partial interpretation and erases the wrapper when generating
+  code; main only erases the wrapper (`to_tmpl.rs`'s `do_pure`) and
+  runs the block at run time. *Tests:* a test macro reads a `doPure`'s
+  value; `doPure { 1 + 2 }`'s generated code unchanged on all backends;
+  a block that never ends reported at its `doPure`, the rest built; a
+  block that prints not evaluated, no error, output unchanged.
 
 ## Open questions for Tom
 
@@ -158,9 +228,11 @@ tracked beside this RFC.
    "expansion errors, then type errors" order is possible but ties the
    output to scheduling.
 4. **`doPure`:** today it just runs its block at run time. Evaluate it
-   at compile time when its block may run there and its result is
-   immutable (C1 to C3), else run time as now? It would change
-   generated code (folded values), so it's a choice, not a refactor.
+   at compile time, as Kotlin Temper does, so macros can read its value
+   early (C6)? (Corrected 2026-12-02: an earlier draft said this would
+   fold values into generated code. Kotlin keeps the block's code to run
+   at run time, so generated code doesn't change; folding into output
+   is a separate opt-in, AQ4.)
 5. **Autoescaping's session** runs every module's top level through the
    last one it needs, and again after a failed call. On-demand
    evaluation of only the declarations a use reads is faster but needs
@@ -176,15 +248,33 @@ tracked beside this RFC.
 1. **One loop, yes:** macros that wait on types matter as much as speed.
    Compile-time-safe code is evaluated once it's settled, and its value
    is inlined for later settling, as Kotlin Temper's `doPure` makes a
-   value available to macros early.
+   value available to macros early. (In the rules: values are available
+   to macros and other compile-time uses, C1 and C6; they replace code
+   only under C3.)
 2. **Common supertype,** unless a branch's type is
    `@mayDowncastTo(false)`, where the join would lose what can't be
    recovered: then an error asking for a declared type.
 3. **Diagnostics sorted by position:** yes.
-4. **`doPure`:** match Kotlin Temper, which evaluates it at compile time.
+4. **`doPure`:** match Kotlin Temper, which evaluates it at compile
+   time for macros and keeps its code for run time (C6).
 5. **Autoescaping:** touch only as needed; stay compatible.
 6. **Separate passes are fine** where they don't cause much churn. As an
    RFC, good changes are welcome.
+
+## The architecture's open questions, answered
+
+Tom accepted Claude's recommendations, in brackets, on 2026-12-02; the
+rules assume them.
+
+- **AQ1.** The hybrid architecture [yes]: no rule depends on it alone,
+  but S7, S8, and C5 are written for it.
+- **AQ2.** Record queries' reads now or later [later]: no rule; it's for
+  the language server's incremental re-settling.
+- **AQ3.** Purity and `@imu` assumed within a cycle [yes]: S8.
+- **AQ4.** Evaluate any pure call with constant arguments, or only where
+  asked [only where asked]: C5, and whether anything ever folds into
+  output beyond C3.
+- **AQ5.** Bare words lexical when the receiver is hidden [yes]: L5.
 
 ## Evidence
 

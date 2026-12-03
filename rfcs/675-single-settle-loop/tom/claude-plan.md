@@ -67,8 +67,13 @@ again for each literal that asks.
   `Settled`, so neither can run mid-loop.
 - **Not the interpreter:** constant folding is Rust code (dead
   branches' `known_bool`, the division checks' `fold_int` and
-  `fold_float`). `doPure` is erased in tmpl: its block just runs at run
-  time. No macros are written in Temper.
+  `fold_float`). `doPure` is only typed while settling; tmpl erases the
+  wrapper and keeps the block's code (`to_tmpl.rs`'s `do_pure`), so it
+  runs at run time (`interp.rs` calls the block, and
+  `compile_time.rs`'s allowlist admits it only inside a config or
+  autoescaping run). Kotlin Temper also evaluates the block during
+  partial interpretation, so macros see its value early (C6). No macros
+  are written in Temper.
 
 ### Lines per phase (temper-frontend/src on main)
 
@@ -172,7 +177,7 @@ What stands out:
   levels in run order (open question 5).
 - **tmpl and the backends.**
 
-### Compile-time evaluation (C1 to C4)
+### Compile-time evaluation (C1 to C6)
 
 - **The interpreter borrows a view** (tree, scopes, typing) instead of
   needing a `Settled`. Autoescaping then no longer moves the library's
@@ -181,7 +186,7 @@ What stands out:
   fact to wait on (`Fact::Checked(unit)` for each function it would
   run), with its own fuel, under the same allowlist (C2) and keeping
   results only when immutable (C3). Configs and autoescaping call it;
-  later, Temper-written macros and `doPure` (open question 4) can.
+  so do `doPure` (C6) and, later, Temper-written macros.
 - **Lowered code is cached per library,** shared by compile-time uses
   and the run-time interpreter, so a function lowered for autoescaping
   isn't lowered again for `run`.
@@ -219,7 +224,8 @@ What stands out:
 
 - L4 is the bar: identical settled trees, diagnostics (as a set),
   tmpl, and generated code for every settle case, golden, functional
-  test, and showcase library, except L1, L2, and S3's order. Each chunk
+  test, and showcase library, except L1, L2, C6's runaway errors, and
+  S3's order. Each chunk
   runs `libdiff.py` on the six libraries and must show no output
   change it doesn't name.
 - The REPL (`Incremental`), the language server, and the playground
@@ -251,7 +257,7 @@ What stands out:
 - **Scope creep.** The issue pairs this with a general cleanup; keep
   each chunk to its theme, with the cleanup in its own changes.
 
-## Plan: four chunks, plus two beside
+## Plan: six chunks, plus two beside
 
 Each chunk: tests first (golden expectations written in advance),
 then code, then `libdiff.py`, the frontend tests, all backends'
@@ -277,16 +283,50 @@ kelpto, back to back with main.
    backends. *Gate:* only the named new errors and the new `AnyValue`
    typings differ; libraries' output identical (or each difference
    explained).
-4. **One loop** (S1, S4, S6, C1; only if open question 1 says now).
-   Typing items queued at expansion, `Fact::Expanded`, per-unit passes,
-   decorator facts in one record, the interpreter's borrowed view and
-   `value_of`, autoescaping and configs on it. *Tests:* the engine runs
-   once; a test macro (test builds only) that waits on a type during
-   expansion; autoescaping, config, REPL, and language server tests
-   unchanged. *Gate:* identical output; no input more than 3% slower;
-   lines removed net reported (the second round, `queue_typing`,
-   `decide_object_literals_left`, and autoescaping's state shuffle
-   go).
+4. **Declaration queries** (added 2026-12-02 by the
+   [architecture comparison](claude-architecture.md)). A small generic
+   memo (key, value, in-progress mark) for declarations' types and
+   signatures, asked on demand: replaces `queue_typing`'s type items,
+   typing's three cycle guards (`initializing`, `aliases`,
+   `solving_for_lists`), and threading `forced` (it becomes the step's
+   state). Still two rounds. Rules: S8 for types. *Tests:* the
+   type-cycle cases, unchanged.
+   *Gate:* identical output; no input more than 3% slower; lines
+   removed net.
+5. **One loop** (S1, S4, S6; Tom said yes, 2026-12-02).
+   `Fact::Expanded(unit)`, units typed as they expand, expansion items
+   may ask declaration queries (S7), decorator facts in one record. A
+   receiver query for RFC 660's bare words, with L5, lands here or with
+   660. *Tests:* the engine runs once; S7's test macros, one waiting on
+   a later declaration's type and one asking into a type cycle;
+   autoescaping, config, REPL, and language server tests unchanged. *Gate:* identical output; no input
+   more than 3% slower; lines removed net reported (the second round,
+   `queue_typing`, and `decide_object_literals_left` go).
+6. **Compile-time evaluation from the loop** (L3, C1 to C3, C5, C6,
+   and S8 for purity and `@imu`). Values, purity, and effectively
+   `@imu` types as queries with their cycle answers; the interpreter's
+   borrowed view and `value_of`; configs and autoescaping on it
+   (autoescaping's state shuffle goes); `doPure` evaluated at compile
+   time for macros, its code kept for run time, as Kotlin Temper does.
+   *Tests:* L3's `take(find("one"))`; a function never asked for is
+   never lowered; autoescaping and config cases unchanged; C5's pure and
+   impure functions and classes, and S8's mutually recursive pair; C6's
+   `doPure` read by a test macro, its generated code unchanged, and its
+   runaway reported at the `doPure`; a runaway constant reported at its
+   use with the rest built. *Gate:* identical output but C6's new
+   runaway errors.
+
+### Rules by chunk
+
+| Chunk | Rules |
+|---|---|
+| Every chunk | L4 (its gate) |
+| 1. Measure and order | S3, S5, C4 |
+| 2. One typing walk | S2 |
+| 3. Wanted types | L1, L2 |
+| 4. Declaration queries | S8 (types) |
+| 5. One loop | S1, S4, S6, S7; L5 here or with RFC 660 |
+| 6. Compile-time evaluation | L3, C1, C2, C3, C5, C6, S8 (purity, `@imu`) |
 
 Beside the RFC, each its own themed change, measured the same way:
 
@@ -298,5 +338,7 @@ Beside the RFC, each its own themed change, measured the same way:
   four-library Kelpto build's frontend time about halved.
 
 Order: 1, 2, 3 give Tom's motivating rules and most of the speed
-within the loop; 4 waits on open question 1. The two beside can go in
-parallel with 2 and 3, in other worktrees.
+within the loop; 4 to 6 follow in order, as the architecture comparison
+recommends. The two beside can go in parallel with 2 and 3, in other
+worktrees. Later, with the language server: recording queries' reads
+and stable keys, for incremental re-settling.
