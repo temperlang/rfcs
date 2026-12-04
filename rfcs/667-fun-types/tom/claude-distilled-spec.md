@@ -1,209 +1,241 @@
-# Fun types: distilled specification (Tom's preferences)
+# Fun types: distilled specification
 
-By Claude Code (Claude Opus 5.5), 2026-11-30, for
-[#667](https://github.com/temperlang/temper/issues/667). Tom's position
-from the [fun types study](claude-fun-types-study.md#toms-recommendation-strictly-nominal-without-fnn),
-stated as numbered rules, with implementation notes kept apart. A draft
-for Mike to compare with his; nothing here is decided.
+By Claude Code (Claude Opus 5.5), 2026-12-04, for
+[#667](https://github.com/temperlang/temper/issues/667). A draft for
+Tom, complete against Temper's `main`, redistilled from the 2026-11-30
+draft and the `named-fun-types` branch, with Tom's 2026-12-04 decision
+on untargeted function values (F5). The options and numbers are in the
+[fun types study](claude-fun-types-study.md), and the compiler's own
+function types in [claude-internal-fun-types.md](claude-internal-fun-types.md).
 
-Each rule names the tests it needs. Updated 2026-12-04: F5 and F9
-follow the prototype, and [a closing section](#mikes-notes-and-the-prototype)
-compares the prototype with Mike's README notes of 2026-12-03.
+Tests are settle cases in `crates/temper-frontend/tests/settle/`
+(`types.cases` unless named), parse cases in `crates/temper-syntax/tests/`,
+testkit programs in `crates/temper-be-testkit/programs/`, and Rust
+tests by crate and function. *(new)* marks tests still to write.
 
-## Specification
-
-### Declaring
+## Declaring
 
 - **F1. Function types are named.** A function type is a `@fun
-  interface`: one `apply` method, type parameters only on the interface,
-  no supertype but `AnyValue`, no properties or statics, no `is` or
-  `as` on it, and nothing extends it (hosts' function types have no
-  subtypes). Bare `fn (A): R` types are removed from the language.
-  `@fun interface Name<T>(x: T): R;` is sugar for the full interface
-  form. *Tests:* each restriction rejected with its message; `fn (A): R`
-  in a type position rejected with a plain error ("isn't a type; use a @fun interface").
-- **F2. Its signature is its contract.** Parameter names, docs, a
-  failure parameter (`throws E`, with `E` bounded by `Error`), and later
-  `forbids` clauses live on the interface, once, not on each use.
-  *Tests:* a failing `apply` without `throws` rejected; docs and
-  parameter names reach every backend.
-- **F3. Core has a few role names,** chosen by meaning: `Mapper<T, R, E>`,
-  `Predicate<T, E>`, `Comparator<T, E>`, `Accumulator<A, T, E>`,
-  `Consumer<T, E>`, `Supplier<T, E>`, `EntryMapper<K, V, R, E>`, and
-  `EntryConsumer<K, V, E>`. Core's and std's callback parameters use
-  them; std adds domain names only where none fits (regex's `Replacer`).
-  Libraries use core's names or declare their own. `Void` results use
-  their own names (`Consumer`, `EntryConsumer`), not `Void` as a type
-  argument, as hosts split them (C# `Action`, Java `Consumer`).
-  *Tests:* core and std declare no other function types; `Void` as
-  `Mapper`'s result rejected.
+  interface`, short, `@fun interface Pred(x: Int): Boolean;`, or long,
+  with one `apply` method; `export` goes before or after `@fun`. A bare
+  `fn (Int): Boolean` where a type goes is an error ("isn't a type; use
+  a @fun interface"). Declared functions and methods keep signatures,
+  which source code never writes as types.
 
-### Typing
+  *Tests:* "bare function types are errors", "named @fun interfaces are
+  nominal"; temper-frontend `fun_interface_export_either_order`.
+- **F2. A `@fun` interface is only a function type:** an interface,
+  not a class; one method, `apply`, and no other member (so no
+  `@json`); type parameters on the interface, not `apply`; no supertype
+  but `AnyValue`; nothing extends it; no `is` or `as` of it. Each
+  breach is an error. `apply` may `throws Bubble`; a value is called as
+  a function, `p("a")`.
 
-- **F4. Strictly nominal.** A value of one fun interface is never
-  another, even with the same signature: a `KeySelector<T, K>` isn't a
-  `Mapper<T, K>`. *Tests:* passing one for the other is an error whose
-  message suggests F6's conversion.
-- **F5. Literals and references take their target's type.** A function
-  literal, or a reference to a declared function or method, becomes the
-  fun interface wanted where it's written: an argument, a typed `let`,
-  a return, a property. It must fit that interface's `apply` soundly:
-  each parameter at least as wide as `apply`'s, the result at most as
-  wide, and errors no wider than its `E`, so `fn (String): Boolean`
-  doesn't fit an `apply` taking `AnyValue`, though the reverse does. With no target
-  (`let f = fn (x: Int) { x + 1 }`) it's an error suggesting a type,
-  scripts and tutorials included, as in Java and C#. A reference to a
-  generic function is specialized: its type parameters are solved from
-  the interface wanted, as a call's are, so `id` where a
-  `Mapper<String, String>` is wanted is `id<String>`; no function value
-  is itself generic. *Tests:* each target position; a misfit literal;
-  the untargeted error; generic references on every backend.
-- **F6. Converting is explicit.** `Mapper(key)` makes a `Mapper` from
-  any function value whose `apply` fits, as F5 would for a literal, as
-  Go converts with `T(x)`. It's the only way between names, and visibly
-  may allocate, though it may give back the same value where hosts
-  share one type; `new Mapper(key)` is an error suggesting it. A literal
-  or trailing block covers anything fancier. *Tests:* conversion between
-  two same-shape names; one that doesn't fit; `new` rejected with the
-  suggestion.
-- **F7. No variance.** Fun interfaces are invariant like every other
-  type; F5 and F6 already accept any function that fits, so
-  "a `Mapper<Animal, …>` where a `Mapper<Cat, …>` is wanted" is a
-  conversion, not a subtype. *Tests:* the subtype rejected, the
-  conversion accepted.
-- **F8. Errors are a type argument.** A callback that can't fail has
-  `E = Never<Error>`, written out where a type is spelled (an omitted
-  type argument binds to its bound, so `Mapper<Int, Int>` may fail with
-  any `Error`); a generic function passes its callback's `E` on
-  (`map<T, R, E>(f: Mapper<T, R, E>): List<R> throws E`), solved per
-  call as RFC 164's error parameters are, so a non-failing callback
-  makes a non-failing call without variance. *Tests:* `map` with a
-  failing and a non-failing literal; the join of two callbacks' errors.
+  *Tests:* "@fun interfaces keep Kotlin Temper's rules for them", "only
+  an interface may be @fun", "nothing extends a @fun interface", "@fun
+  interfaces as the function types they stand for, as Kotlin Temper
+  reports them".
+- **F3. Core names the roles callbacks play**
+  (`lib/core/functions.temper.md`), and core's and std's members use
+  them:
 
-### Hosts
+  ```temper
+  @fun export interface Mapper<T, R extends AnyValue>(item: T): R;
+  @fun export interface Predicate<T>(item: T): Boolean;
+  @fun export interface Comparator<T>(left: T, right: T): Int;
+  @fun export interface Accumulator<A extends AnyValue, T>(accumulated: A, item: T): A;
+  @fun export interface Consumer<T>(item: T): Void;
+  @fun export interface Supplier<T extends AnyValue>(): T;
+  @fun export interface EntryMapper<K, V, R extends AnyValue>(key: K, value: V): R;
+  @fun export interface EntryConsumer<K, V>(key: K, value: V): Void;
+  ```
 
-- **F9. Names reach hosts.** In Java a fun interface is a
-  `@FunctionalInterface` of its own name, keeping parameter names. In
-  C# it's its signature's `Func` or `Action`, as .NET's guidelines
-  advise, with its name and parameter names in XML docs. Elsewhere it's
-  an alias of the host's function type (Python, JS JSDoc, Lua, Rust,
-  C++), so host users pass plain functions. Core's role names map to
-  host standard types where the meaning matches (Java `Function`,
-  `Predicate`, `Comparator`, `Consumer`, `Supplier`, `BiFunction`,
-  `BiConsumer`; C# `Func`, `Action`, `Comparison<T>`). *Tests:* each
-  backend's signature for a library interface and for each core name;
-  host code passing a plain function or lambda.
-- **F10. Names are API.** An interface's name and its parameter names
-  are part of a library's host API (C# named arguments, Java types) and
-  are recorded for compatibility checks. *Tests:* later, with
-  `temper.keep`.
+  `Void` results have their own names, never a type argument. None may
+  fail; where none fits, core and std declare their own (std's
+  `Replacer` and `TestFun`, core's private `GeneratorStep`), as
+  libraries may.
+
+  *Tests:* "core's role names are @fun interfaces"; temper-frontend
+  `core_capabilities.rs`; temper-tmpl `core_fixture.rs`; testkit
+  `functions`.
+
+## Typing
+
+- **F4. Strictly nominal and invariant.** A value of one `@fun`
+  interface is never another's, whatever their shapes or type
+  arguments, and never a value of another class or interface, nor
+  theirs a function. The error suggests F6: "A Pred isn't a Check; to
+  convert it, write `Check(p)`".
+
+  *Tests:* "named @fun interfaces are nominal", "@fun interfaces are
+  invariant, and their names convert between their instances".
+- **F5. Every function value needs a `@fun` interface wanted.** A
+  function literal (or trailing block), or a reference to a declared
+  function or method (not a `var`, parameter, or import's binding),
+  becomes the interface its place already determines: a declared
+  `let`, `var`, field, parameter, or result type, an assignment, an
+  object literal's property, a list whose type argument is known, a
+  type parameter bound by other arguments or explicit type arguments,
+  or a conversion (F6). Anywhere else it's an error: "f needs a
+  declared type, such as a @fun interface", including an untyped
+  `let`, an `AnyValue`, an untyped list literal, and an unbound type
+  parameter.
+  - **It fits soundly:** parameters at least `apply`'s, result at most
+    `apply`'s, bubbling only if `apply` may; optional parameters fit
+    only at full arity. A literal's undeclared parameter types are
+    `apply`'s; its parameter names needn't be.
+  - **A generic function is specialized:** its type parameters are
+    solved as a call's are, from `apply`'s parameters, then its result
+    (`id` as a `Mapper<String, String>` is `id<String>`), within an enclosing generic call too;
+    given type arguments and bounds are checked; one left unsolved is
+    an error. No function value is generic.
+
+  *Tests:* "function literals and references take the @fun interface
+  each place wants", "a function fits a @fun interface only soundly",
+  "function types compared part by part, as Kotlin Temper reports
+  them", "a generic function as a value takes the interface's type
+  arguments", "a generic function as a value needs its type parameters
+  solved", "a function literal needs a type wanted", "a function
+  reference needs a type wanted", "a function value needs a @fun
+  interface wanted" *(new: `AnyValue`, untyped list, unbound type
+  parameter, explicit type arguments)*; `run.cases`' "a literal's
+  parameter names needn't be apply's", "a trailing block goes to a @fun
+  interface's parameter"; testkit `generic-references`, `functions`.
+- **F6. Converting is explicit.** `Check(p)` makes a `Check` of any
+  function value that fits it (F5), the only way between names. Type
+  arguments come from the type wanted, are given, or come from the
+  value. It takes one argument; `new Check(p)` is an error suggesting
+  `Check(p)`. Whether it returns its argument is unspecified.
+
+  *Tests:* "a @fun interface's name converts a function value to it";
+  temper-frontend `fun_interface_conversions`; testkit `functions`,
+  `generic-references`.
+- **F7. `fn (…): R { … }` is a literal after an operator too:** a `:`
+  right after a closed `fn (…)` or `fn<T> (…)` group takes only that
+  group, so `m ?? fn (x: Int): Boolean { false }` needs no parentheses.
+  Where a type goes, it's still a bare function type (F1).
+
+  *Tests:* `parse/edge-cases.cases`' "a `:` right after `fn (...)` is
+  its return type, even after an operator"; "a function literal after
+  an operator"; testkit `functions`.
+- **F8. Tools show a `@fun` interface's shape:** hovering one, or a
+  value of one, shows its `apply` as a literal is written, with the
+  use's type arguments: `Predicate<T> = fn (item: T): Boolean`, in
+  editors, the playground, and the REPL alike.
+
+  *Tests:* temper-analysis `hover_shows_fun_interface_shapes`,
+  `hover_on_a_fun_interface_valued_let`; temper-lsp
+  `hover_shows_fun_interface_shape`; `site/playground/smoke.mjs`.
+
+## Hosts
+
+- **F9. Names reach hosts as each host writes functions,** so host code
+  passes its own functions and lambdas. Core's role names are the
+  host's plain function type unless named below.
+  - **C++:** `using Tick = std::function<void(int32_t)>;`.
+  - **C#:** its signature's `Func` or `Action` (core's `Comparator<T>`
+    is `Comparison<T>`); docs show its name and signature, `<c>int
+    IntOp(int x)</c>`. Over 16 parameters is an error.
+  - **Java:** a `@FunctionalInterface` of its name, `interface Tick {
+    void apply(int i); }`. Core's names are the JDK's (`Function`,
+    `Predicate`, `Comparator`, `Consumer`, `Supplier`, `BiFunction`,
+    `BiConsumer`), and at primitive type arguments (`Int`, `Int64`,
+    `Float64`, a `Supplier`'s `Boolean`), unless nested in a type
+    argument or nullable, its primitive ones (`IntPredicate`).
+  - **JavaScript:** a JSDoc `@callback`, `import("lib/mod.js").Tick`
+    from other modules.
+  - **Lua:** a LuaCATS `@alias`, generic too.
+  - **Python:** `Tick: TypeAlias = Callable[[int], None]`.
+  - **Rust:** `pub type Tick = Arc<dyn Fn(i32) + Send + Sync>;`. A
+    generic type's statics need no type arguments: `Box::wrap(14)`.
+
+  *Tests:* testkit `functions`, `generic-references`, `async-turns`,
+  `modules`, `imports-library`, `testing`, every backend's goldens;
+  each backend's `tests/host/`; temper-be-csharp
+  `fun_aliases_only_unclashed`, `fun_docs_read_as_signatures`;
+  temper-be-rust `class-edges`; C# over 16 parameters *(new)*.
+
+## Why
+
+- **Named:** `Tokenizer` says what `fn (String, Int, Boolean):
+  List<Token>?` doesn't, gives parameter names and docs one home, and
+  gives Java a chosen name, not `StringStringStringProcedure`.
+- **Nominal, explicit conversion (F4, F6):** conversion allocates in
+  Java and C#, so it's visible; the study found two such sites, both
+  gone with F3. `Check(p)` reads as Go's `T(x)`.
+- **Sound fits, no subtypes (F2, F5):** C#, Rust, and C++ functions
+  have no variance or subtypes, and C# delegates implement no
+  interfaces.
+- **A wanted type for every value (F5):** hosts' lambdas need a target
+  type, as in Java and C#, and can't be generic.
+- **`Void` names (F3):** hosts split them (C#'s `Action`, Java's
+  `Consumer`).
+- **F7:** by precedence, `m ?? fn (x: Int): R { … }` parsed as `(m ??
+  fn (x: Int)): R { … }`.
+- **Hosts (F9):** .NET advises `Func` and `Action`; Java's APIs take
+  primitive interfaces, but only directly, since a list's would be
+  copied; Rust can't infer a static's unused type parameter (E0283).
+- **Alternatives:** a generic `Fn0`–`Fn3` family (two kinds of function
+  type), or structural types only (no chosen names in Java, no home for
+  metadata).
 
 ## Implementation notes
 
-- **Why nominal:**
-  - **Clarity and brevity:** a structural type such as
-    `fn (String, Int, Boolean): List<Token>?` can be obscure where a name
-    (`Tokenizer`) is short and says what the function is for. Type
-    aliases could name structural types too, but named-only makes naming
-    the expected, ordinary way.
-  - **Visible costs:** an implicit conversion between interfaces
-    allocates an adapter in Java and C#; an explicit one keeps the cost
-    visible. The study found two forwarding sites in all of core, std,
-    and six libraries, both into core, and both disappear with F3's
-    names.
-- **Signatures stay internal:** the compiler keeps a structural
-  signature type for declared functions and methods (call checking,
-  overloads, generic solving), as Java's compiler has method types
-  without structural function types in the language. Only values'
-  types must be named; see
-  [claude-internal-fun-types.md](claude-internal-fun-types.md) for where
-  each is used.
-- **Conversion lowering:** nothing in JS, Python, Lua, Rust, or C++
-  (both names are the same host function); a method reference in Java
-  (`key::apply`), a method group in C# (`key.Invoke`, or
-  `new Func<…>(key)`). Backends may skip it where both
-  sides map to one host type and identity isn't observed.
-- **Java on `main`** picks a `java.util.function` interface by shape
-  and synthesizes `StringStringStringProcedure`-style names otherwise;
-  F9 replaces both with named interfaces or meaning-matched JDK types,
-  as the prototype does.
-- **Unused declarations** (C++ and Lua emit an interface nobody uses)
-  go away.
-- **Migration:** 38 `fn` types in core, std, and the six libraries, 22
-  shapes; about 13 names cover them all (study appendix). Callers write
-  about 420 block lambdas, already target-typed, so few call sites
-  change.
+- **Signatures stay internal** for calls, overloads, and generic
+  solving; messages show them in words, "a function of Int32 returning
+  Boolean".
+- **tmpl** types a literal or reference with its interface, and another
+  interface's value as `toFun(fromFun(f))`: nothing in most hosts, a
+  method reference in Java (`f::apply`, `plus::applyAsInt`), and `new
+  Comparison<T>(f)` in C# between delegate types. A reference that only
+  fits, or a generic one, becomes an adapter literal. The interpreter
+  passes the value itself.
+- **Host mechanics:** C# names a non-generic interface by a per-file
+  `using` alias unless a name clashes. JS re-`@typedef`s callbacks in
+  the module's public file. Lua's aliases have no value, so no table
+  holds them. Python and Rust write the bare function type when the
+  alias can't carry the type parameters (out of order, or unused).
+  Rust puts a generic type's statics in an `impl` over its parameters'
+  bounds (`impl Box<()>`).
+- **The branch today accepts F5's untargeted cases** (`AnyValue`, an
+  untyped list literal such as testkit `functions`' `bumps`, an unbound
+  type parameter), keeping the signature as an unnamed host function
+  type, and a call with explicit type arguments (`ls.map<String> { …
+  }`) isn't target-typed.
+- **Kotlin Temper** accepts bare function types, structural and unsound
+  fits, extending one, and untyped `let`s, and parses F7's form the old
+  way (`fn-colon` in `compat/deviations.py`).
+- **Known gaps:** `p ?? inc` for `p: Predicate<Int>?` where a
+  `Mapper<Int, Int>` is wanted isn't reported (t1496); not yet: C# and
+  C++ calling a generic class's statics, and references to `@overload`
+  methods.
+- **Migration:** core, std, docs, and tests use named interfaces;
+  libraries name their `fn` types, mostly with core's names (14 in
+  Chromarite, Ordable, and Wherewith).
 
-## Alternatives
+## Future work
 
-- **A generic `Fn0`–`Fn3` family** with named interfaces widening to it
-  (the study's first suggestion): no adapters for forwarding and a
-  natural type for untargeted literals, but two kinds of function type.
-  Not proposed.
-- **Structural only:** simplest, but leaves Java with names nobody
-  chose and metadata nowhere to live.
+- **Errors as a type argument,** with RFC 164's error parameters:
+  `Mapper<T, R, E>`, so a non-failing callback makes a non-failing
+  `map`. Until then a failing callback needs its own interface.
+- **Names are API** (Java types, C# named arguments), recorded with
+  `temper.keep`.
+- **Doc comments** reaching hosts, once they reach tmpl.
+- **Markers** (purity, `forbids`) as decorators, not supertypes; core's
+  `GeneratorFn` is already one.
 
-## Open
+## Mike's notes
 
-- **Literals whose target is a type parameter or `AnyValue`** are errors
-  under F5. Measure first: make that case a warning on a branch and run
-  the functional tests and libraries
-  ([study](claude-internal-fun-types.md)).
-- **References to `@overload` methods and to functions with default
-  parameters:** the target could pick the overload, and a function with
-  defaults fits only its full arity; both may simply stay errors.
+Mike's [proposal](../README.md) (2026-12-03) reaches the same design:
+declarations keep untranslated signatures (F1), and real types appear
+only for function values, his "boxing", which is F5 and F6, visible in
+tmpl, with generic functions specialized (F5) and tested on every
+backend.
 
-## Later
+## Evidence
 
-- **Default type arguments** (their own RFC) could let `Mapper<Int, Int>`
-  mean `Never<Error>`; F5 already makes writing `E` rare.
-- **Markers** (say, purity) as checked properties, likely decorators on
-  the interface, not supertypes: C# delegates can't implement
-  interfaces, and Rust, C++, Python, JS, and Lua functions can't carry
-  one, so a fun interface can't be upcast to a marker in those hosts.
-  F1 keeps "only `AnyValue`". Core's `GeneratorFn` is already such a
-  flag in practice: `extends GeneratorFn` on a block lambda tells the
-  compiler to make a generator factory, and no value has that type.
-
-## Mike's notes and the prototype
-
-Added 2026-12-04. Mike's README notes of 2026-12-03 and the
-`named-fun-types` prototype branch of the Temper compiler (2026-12-02
-to 12-04) reach the same design independently.
-
-**Two things can't both be true:** (1) every declaration has a type
-that backends translate, and (2) every type is nominal. Both give up
-the first for declarations:
-
-- **Declarations keep signatures,** internal pseudo-types that source
-  code can't write and backends never translate as types. A named
-  function, a method, or a static only ever called directly needs no
-  fun interface. Bare `fn (A): R` in a type position is an error
-  naming core's role name that fits, or suggesting a `@fun interface`.
-- **Real types appear only where a function is a value.** Mike's
-  "boxing" is the prototype's target typing (F5) plus explicit
-  conversion, `Check(p)` (F6). tmpl gives a literal or reference the
-  interface wanted as its type; another interface's value becomes
-  `toFun(fromFun(f))`, which hosts write as nothing except Java's
-  method reference and C#'s wrapping; a reference that only fits gets
-  an adapter literal. So every boxing site is visible in tmpl, as Mike
-  asks.
-- **Statics and exports:** a declared function or static method used
-  as a value goes through the same path; called directly, it keeps its
-  signature. Exported named functions translate as host functions with
-  their signatures, so no conversion helpers to core's role names are
-  needed.
-- **Hosts:** as F9 says. C# also names a non-generic interface inside
-  generated code by a per-file alias (`using IntOp = System.Func<int,
-  int>;`), unless a name would clash; host callers see the `Func`.
-
-**Generic functions as values** are where the prototype stops short.
-Typing accepts `let m: Mapper<String, String> = id` for `id<T>(x: T): T`
-but leaves `T` unknown rather than solving it, and tmpl reports "not
-yet in tmpl: a generic function as a value" on every backend. Mike's
-rule, specializing to the interface wanted, is now part of F5. As he
-asks, it needs extensive tests, especially for hosts whose function
-values can't be generic (lambdas in Java, C#, and Rust; C++'s
-`std::function`), as Kotlin's arrow types can't: direct references, statics,
-generic methods, partly solved type parameters, and references inside
-generic code whose `T` stays a type parameter. To-do t1477 tracks them.
+Temper `main`, core, std, and six showcase libraries
+([study](claude-fun-types-study.md)): 38 `fn` types in 22 shapes,
+covered by about 13 names, 8 of them core's; about 420 block lambdas,
+already target-typed; 2 forwarding sites, both into core; and 1
+untyped `let` of a literal (a Kotlin stage test).

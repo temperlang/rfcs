@@ -265,9 +265,8 @@ but Tom decided on 2026-12-04 to require it:
 
 - **One separator, written.** R3 already says a `;` that R4 inserts
   doesn't stand in for a required written one.
-- **One kind of list.** A `when` body stays a comma list like `[a -> b,
-  c -> d]` would be, so arms move and reorder with no care, and `temper
-  fmt` lays out one kind of list.
+- **One kind of separator.** Every arm ends in a `,`, so arms move and
+  reorder with no care.
 - **Cost:** 76 commas in the corpus where arms rely on R4's `;` today;
   174 more `}`-ending arms have a written `;`, which becomes a `,`
   either way.
@@ -367,6 +366,13 @@ must-use mark could take it inverted (see "Future work").
   rewrites R11's separators, since `temper fmt` keeps every token as
   written. Where a block's value was used (none in the corpus), the
   block becomes `Void` and the type checker says so.
+- **`temper fmt` for R11:** a `when` body isn't an ordinary list, so
+  fmt lays it out by the arms the grammar groups, not by its commas:
+  one arm per line, alternatives together on their arm's line (`1, 2,
+  3 -> "few",`), wrapping under the arm's start only when too long; an
+  arm list never hugs onto one line. Ordinary lists, including a
+  future `[a -> b, c -> d]`, keep their usual layouts. fmt's `when`
+  cases move to commas.
 - **R11's parse:** in the operator precedence parser, `->` moves from
   below `,` to above it, and `return`, `throw`, and `yield` above `->`,
   which also makes `[a -> b, c -> d]` two arrows. A block's statement that's a comma list holding `->` items
