@@ -1,6 +1,6 @@
 # Declared errors: distilled specification
 
-By Claude Code (Claude Opus 5.5), 2026-11-30, refreshed 2026-12-02, for
+By Claude Code (Claude Opus 5.5), 2026-11-30, refreshed 2026-12-04, for
 [#164](https://github.com/temperlang/temper/issues/164). The rules the
 temper repo's `error-custom-kinds` branch implements today, stated as
 they should have been up front, with implementation details kept apart.
@@ -10,7 +10,7 @@ branch makes is a rule here. Draft for Tom. See also
 
 Each rule names its tests: settle cases in the compiler's
 `crates/temper-frontend/tests/settle/` (`errors.cases` unless another
-file is named) and `settle-std/`, quoted by name, testkit programs
+file is named), `settle-std/`, and `settle-try/`, quoted by name, testkit programs
 (`crates/temper-be-testkit/programs/`) run on every backend, and the
 CLI's tests (`crates/tempest/tests/cli.rs`).
 
@@ -91,7 +91,7 @@ CLI's tests (`crates/tempest/tests/cli.rs`).
   errors of several libraries" cases), `settle-std/testing.cases`' "no
   function may throw Error, the root"; `errors-interop`;
   `test-assert-panics`.
-- **S5. What may fail.** `throw e` (of an `Error`), `await`, and calls
+- **S5. What may fail, marked `try`.** `throw e` (of an `Error`), `await`, and calls
   of functions that throw, each argument's call too (`h(g(x))` is two
   failing places). Each failing place's error must be the function's
   declared type or a subtype; otherwise it's handled or declared.
@@ -103,6 +103,36 @@ CLI's tests (`crates/tempest/tests/cli.rs`).
   constant condition rules out still has its errors checked";
   `error-jumps` and `panic-causes` "Panic in orelse whose body throws
   and jumps".
+
+  Each failing place but `throw` whose error propagates out of its
+  function, not handled by an `orelse` or `catch` around it, is marked
+  `try`, written before it or before an expression holding it, in the
+  same function: `let n = try s.toInt32();`, and `try a(x) + b(y)`
+  marks both calls. Every library holds to it, core and std too.
+
+  `try do { … }` marks a whole block, nested `if`, `while`, `for`, and
+  `do` blocks included: they run at once, as part of the statement,
+  even though macros see them as block lambdas. No `try` reaches into a
+  function literal passed to a call, which may run later, or into a
+  nested function: each marks its own.
+
+  As in Swift, `try` can't follow a binary operator: `try x + f()`, not
+  `x + try f()`. Unlike Swift, it binds tighter than assignment:
+  `x = try f()`, and `try m[k] -= 1` is an error, written
+  `m[k] = try m[k] - 1` or `try do { m[k] -= 1; }`. Swift's `try`
+  covers everything to its right, so `try x = f() orelse g()` would
+  cover `g()` too, and a handler's own failure would propagate
+  unmarked; when in doubt, leave it out.
+
+  A `try` over nothing that propagates is accepted silently (an IDE may
+  hint later), for library evolution: removing `throws` from a function
+  that no longer fails should be compatible, so its callers' `try`s
+  mustn't become errors. Swift only warns here, and Temper has errors
+  or nothing, no warnings. A `try` right before `orelse` or `catch` is
+  still an error (S16): that's useless whatever the callee. *Tests:*
+  `settle-try/require-try.cases` (all of it); the compiler's `try_is_required` (a library and std, as
+  it imports it) and `assert_sees_through_try` (`assert(try a == b)`
+  keeps assert's message).
 
 ### Handling
 
@@ -252,7 +282,7 @@ CLI's tests (`crates/tempest/tests/cli.rs`).
 
 - **S16. No `Bubble`.** `Bubble`, `bubble()`, and `throws Bubble` are
   undeclared names, each saying how to migrate (an error type, `null`,
-  or `panic()`). `try x` is `x` for now; `try` and `catch` are reserved.
+  or `panic()`). `try` (S5) and `catch` are reserved.
   `try` binds tighter than `orelse` and `catch`, so one that is their
   left operand, as `try f() orelse 0`, covers nothing that propagates:
   an error in every library, decided from syntax, so a callee's errors
@@ -350,10 +380,15 @@ CLI's tests (`crates/tempest/tests/cli.rs`).
   (Java's `NoSuchElementException`, C#'s `KeyNotFoundException` for
   `MissingKey`).
 - `rethrows` as sugar for passing on a callback's error.
-- `try` as a required propagation marker (today `try x` is `x`):
-  measured with an opt-in mode; `try do { … }` marks a whole block's
-  propagating calls at once, though not those in function literals
-  inside. Either required or removed, not optional.
+- **`try`'s spelling.** Required `try` (S5) is the rule; its spelling
+  may still change (Mike is considering syntax). It's one word in the
+  compiler's syntax and builtins, so a rename is mechanical.
+- **Future work: `try` through non-escaping lambdas.** A callee's
+  promise not to keep a lambda ([RFC 693](../../693-escaping-fns/),
+  escaping functions; like Kotlin's inline lambdas, which allow
+  non-local `return`) could later let `try` and propagation reach into
+  lambdas it doesn't keep, once fun interfaces can carry an error type
+  (`E`).
 - std regex's `RegexNode.replace` as a generic extension, so its
   callbacks may fail too.
 - **Explicit causes,** compatible to add later: `new E(…) from x` sets

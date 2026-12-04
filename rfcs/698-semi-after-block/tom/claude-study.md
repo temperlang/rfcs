@@ -62,7 +62,7 @@ docs have about 3 (two `nextSafe()` calls, and a REPL `1 + 2;`).
 - **Removing `ignore` from core** breaks only those 4 calls. Two test
   programs declare their own `ignore` and keep it.
 
-## Study B: dropped values of `if` and `when` (option 2, rule R11)
+## Study B: dropped values of `if` and `when` (option 2, rule R8)
 
 There are 2,211 non-final `if`/`when` statements. 2,017 have no `else`,
 so their value is `Void`. The other 194 have every branch `Void` or
@@ -71,28 +71,28 @@ The scanner flagged 12 more, and on reading every one is `Void` or
 `Never` (`when` arms ending in a `Void` call, `bubble()`, or a labeled
 loop).
 
-- **Under the per-branch rule** (R11: a dropped `if`/`when` passes
+- **Under the per-branch rule** (R1 and R8: a dropped `if`/`when` passes
   "unused" to each branch's last expression): 0 new errors. The dropped
   calls inside branches are already in Study A's counts.
 - **Under the whole-statement form** (`_ = if …` for any non-`Void`
   `if`/`when`): also 0. So the choice doesn't matter for migration, but
   the per-branch rule points the error at the value that's actually
   dropped.
-- **Pure values in statement position** (R10, "has no effect"): none in
+- **Pure values in statement position** (R8, "has no effect"): none in
   compiled code. The only ones are cast and index statements kept for
   their check (`x as T;`, core's `do { this[key]; true }`). They're
   calls, so Study A already counts them.
 - **Assignments as branch tails:** an assignment's value is the assigned
   value (`let a: String = do { x = 1 }` reports `Int32`). So
   `if (c) { x = 1 } else { x = 2 }` is an `Int` expression today.
-  Under R15 an assignment ending a block is a statement, so it's a
-  `Void` statement and needs no special rule (the old R9). The corpus
-  has none used as a value (Study D). R16 now requires the `;` there
+  Under R6 an assignment ending a block is a statement, so it's a
+  `Void` statement and needs no special rule. The corpus
+  has none used as a value (Study D). R3 now requires the `;` there
   too, so a block never ends in an assignment (Study E).
 
-## Study C: statements ending in `}` that newly need `;` (R16)
+## Study C: statements ending in `}` that newly need `;` (R3)
 
-This is the part of R16 that Rust's by-shape rule (options 1 and 3)
+This is the part of R3 that Rust's by-shape rule (options 1 and 3)
 would need too: an assignment, a `_ =`, or a declaration with an
 initializer that ends in `}`, followed by another statement. Study E
 counts the rest (block-final assignments).
@@ -108,7 +108,7 @@ trailing-block calls.
 | `let x = if (…) { … } else { … }` (std JSON) | 1 |
 | `let x = when (…) { … }` (std testing, 2 funtests) | 3 |
 | A property initialized by a trailing-block call: `public static flag: ParamKind = doPure { new ParamKind("flag") }` (one Argmas pattern) | 31 |
-| Not under R16, and none anyway: `return … { … }`, object literals as statements | 0 |
+| Not under R3, and none anyway: `return … { … }`, object literals as statements | 0 |
 
 - **`let`s:** 4. **Properties:** 31. **Assignments and `_ =`:** 0, though
   the 2 trailing-block drops of Study A get their `;` when written as
@@ -117,12 +117,12 @@ trailing-block calls.
   after these, as in Wherewith's `public static sqlite: Dialect =
   doPure { … };`.
 - The table doesn't count statements side by side after a `}` on one
-  line, which R1 already covers.
+  line, which R2 already covers.
 
-## Study D: assignments used as values (R15, R17)
+## Study D: assignments used as values (R6, R7)
 
-R15 keeps assignments in value position as values, so every site
-below stays legal. R17's parentheses touch none of them: the chains
+R7 keeps assignments in value position as values, so every site
+below stays legal. R7's parentheses touch none of them: the chains
 stay bare, and `++`/`--` need none. Bare plain `=` as a value outside
 a chain (an argument, an `if` or `while` condition, an index, a
 returned value): 0 in `main` and the libraries.
@@ -143,20 +143,20 @@ result. I read every site.
 
 - **Statements, not values:** funtest `constness`'s four `(x = 2)
   orelse …` are dropped `orelse`s, so the assignments are statements
-  (R11, R15). The 6 `do { x = … }` arms in core's generators and std
+  (R1, R6). The 6 `do { x = … }` arms in core's generators and std
   JSON and testing end in assignments, so they're `Void`, and they're
   in dropped `when`s or `orelse`s anyway.
 - **False positives** (6): Kotlin-era named arguments in docs examples
   (3: `near(x, y, absTol = 0.01)` twice in the 0.5.0 release notes,
   and syntax.md's desugaring `foo(x, fn { … }, bar = fn (f) { … })`;
   on `main`, `x = 2` inside call parentheses still reads as a named
-  argument, and R17 makes it an error, t1489), declarations spanning
+  argument, and R7 makes it an error, t1489), declarations spanning
   lines that the scanner misread (2), and a deliberately malformed
   testkit declaration.
 
-## Study E: assignment statements without a written `;` (R16)
+## Study E: assignment statements without a written `;` (R3)
 
-R16 makes every assignment statement end in a written `;`, the last in
+R3 makes every assignment statement end in a written `;`, the last in
 a block included. The scanner lists every assignment
 statement (`=`, compound, `++`/`--`, `_ =`) that ends without one; I
 read every site. `for` headers' parts aren't statements, so they're
@@ -179,13 +179,13 @@ not counted.
 - **By operator:** 18 `=`, 3 compound, 0 `++`/`--`, 0 `_ =`.
 - **None used as a value:** every one is in a dropped block, so adding
   the `;` changes nothing else.
-- **Initialized declarations:** folding them into R16 adds 0 in
+- **Initialized declarations:** folding them into R3 adds 0 in
   compiled code (no `let` or property ends a block without its `;`),
   beyond Study C's 35. 3 docs snippets end with one.
 - The scanner also flagged an inert Kotlin snippet in the docs; it's
   not counted.
 
-## Study F: must-use marks in hosts (open question 1)
+## Study F: must-use marks in hosts (future work)
 
 Local sources only: the libraries' tours, their generated code (built
 2026-12-01 in each `temper.out`), and toolchains and caches already on
@@ -277,3 +277,10 @@ stand in), and the C# JetBrains annotations.
   (static.crates.io).
 - Chromium's `[[nodiscard]]` use: github.com/chromium/chromium is
   already allowed for Chromium checks, but this would be a new use.
+
+## Study G: `when` arms (proposal)
+
+Same corpus, a token scanner over `when` bodies: 140 `when`s in
+compiled code with 775 arms, 26 with several alternatives (104 in all),
+197 with `do { … }` bodies, 5 with assignment bodies, and 690 `;`s
+between arms; the docs add 10 `when`s, 32 arms, and 28 `;`s.
