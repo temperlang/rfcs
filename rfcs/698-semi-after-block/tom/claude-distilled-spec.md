@@ -39,7 +39,7 @@ need rewording for `_ =`.
   and a `for` or `while` without a body), after a statement ending in
   a string, and across `.temper.md` prose: the prose between code
   blocks (fenced, indented, or in list items) never ends a statement.
-  Both statements still parse, and a statement next to one that
+  `when` arms take `,` instead (R11). Both statements still parse, and a statement next to one that
   doesn't parse, or after a bracket that recovery inserted, gets no
   second error. *Tests:* "missing semicolon between calls on two
   lines", "…on one line", "missing semicolon before let, var, if, and
@@ -59,14 +59,15 @@ need rewording for `_ =`.
   a block's or module's last, or when it ends in a `}` (of a block, a
   block lambda, an object literal, or a function, method, or class)
   before a line break. The error is `MissingSemicolon` at
-  the statement's end, in the REPL too.
+  the statement's end, in the REPL too. A `when` arm's body isn't a
+  statement (R12).
 
   ```temper
   if (c) { x = 1; } else { x = 2; }
   xs.forEach { (x): Void => count += 1; };
   x = if (c) { 1 } else { 2 };
   _ = xs.map { (x): Int => x + 1 };
-  let y = when (k) { 1 -> "a"; else -> "b" };
+  let y = when (k) { 1 -> "a", else -> "b" };
   public static flag: ParamKind = doPure { new ParamKind("flag") };
   ```
 
@@ -198,6 +199,79 @@ what one means.
   own `ignore`; *(new)* "`_ = v()` for a Void v is an error", "`_ =
   apply { 1 }` drops a generic value", "`ignore` isn't declared".
 
+## `when` arms
+
+- **R11. `,` separates `when` arms.** A `when` body is a comma list,
+  like other lists. Items with no `->` join the next item's patterns,
+  so `1, 2, 3 -> "few"` is one arm with three alternatives. A trailing
+  `,` is allowed; a `,` right before `->` (`1, 2, -> b`) isn't.
+
+  ```temper
+  let name = when (k) {
+    0 -> "zero",
+    1, 2, 3 -> "few",
+    is Big -> return null,
+    else -> do {
+      log(k);
+      "many"
+    },
+  };
+  ```
+
+  - An arm's body ends at the next top-level `,`, after `return`,
+    `throw`, or `yield` too: `->` binds more tightly than `,` and more
+    loosely than any operator of an expression.
+  - A `;` between or after arms is an error: "Use `,` between `when`
+    arms, not `;`". A missing `,` is "Expected `,` between `when`
+    arms", including after a `}` that ends a line, where R4 puts a `;`:
+    unlike Rust, a block body still needs its `,` (Tom, 2026-12-04).
+    The arms still parse.
+  - Items after the last arm with no `->` are "Missing case value", as
+    today.
+
+  *Tests:* *(new)* "when arms separated by commas, with a trailing
+  comma", "alternatives join the next arm", "an arm's body ends at a
+  comma, after return too", "`;` between when arms is an error, and both
+  arms parse", "a trailing `;` after the last arm is an error", "a
+  missing comma between arms on one line, and after a `}` that ends a
+  line", "a comma before `->` doesn't parse"; in
+  `parse/edge-cases.cases`, "`[a -> b, c -> d]` is two arrows"; in
+  `settle/macros.cases`, "a trailing pattern with no `->` is a missing
+  case value"; the existing "match" case and the Kotlin cases
+  `whenBlock`, `whenCurlyIs`, `caseInArrow`, `caseKeywordWhenCases`,
+  and `whenCaseBreaks`, rewritten with commas; testkit and funtest
+  programs keep their output.
+- **R12. An arm's body is one expression, not a statement.**
+  - **A second top-level `->`** in an arm, in its patterns or its body,
+    is an error: "Use parentheses around `->` inside a `when` arm: `1 ->
+    (a -> b)`". The first `->` is always the arm's, so if `->` later
+    builds a `Pair` (`new Map([a -> b, c -> d])`), no arm changes
+    meaning silently.
+  - **An assignment body** (R6's forms, parenthesized or not) is an
+    error, since an arm can't end in R3's `;`: "Write an assignment arm
+    as `-> do { x = 1; }`".
+
+  *Tests:* *(new)* "a second `->` in an arm's body or patterns needs
+  parentheses", "`else -> ok = false`, `else -> i++`, `else -> _ =
+  f()`, and `else -> (x = 1)` are errors", "`else -> do { ok = false;
+  }` is fine" (`settle/macros.cases`).
+
+## Decided: a `,` after a block body too
+
+Rust lets an arm whose body is a block leave out its `,`. Leaving it out
+here would be unambiguous (R4 puts a `;` after a `}` that ends a line,
+and no pattern starts with a close bracket or a non-prefix operator),
+but Tom decided on 2026-12-04 to require it:
+
+- **One separator, written.** R3 already says a `;` that R4 inserts
+  doesn't stand in for a required written one.
+- **One kind of list.** A `when` body stays a comma list like `[a -> b,
+  c -> d]` would be, so arms move and reorder with no care, and `temper
+  fmt` lays out one kind of list.
+- **Cost:** 76 commas in the corpus where arms rely on R4's `;` today;
+  174 more `}`-ending arms have a written `;`, which becomes a `,`
+  either way.
+
 ## Host equivalents for `@mayIgnoreResult`
 
 Hosts with an opt-out mark take it directly. Hosts with only a
@@ -257,6 +331,19 @@ must-use mark could take it inverted (see "Future work").
   = f()`; Kotlin's checker `val _ = f()`; PHP 8.5 `(void) f();`; Rust
   `let _ = x;` and `_ = x;`. Swift, with `@discardableResult` and
   warnings by default, is closest to this spec.
+- **`,` between arms (R11):** arms are items of a list, so they take
+  the list separator, and a `when` used as a value no longer mixes in
+  `;`s that look like statement ends (`let y = when (k) { 1 -> "a",
+  else -> "b" };`). Alternatives keep `,` rather than `|`, which
+  already means a union or "or"; the regrouping keeps them unambiguous,
+  since an arm's body has no top-level `,`. C#'s `switch` expressions
+  and Rust's `match` separate arms with `,` too.
+- **Assignment arms (R12):** an exception to R3 for arm bodies would
+  make `x = 1` the one assignment statement with no `;`; `do { x = 1;
+  }` keeps R3 whole, and the corpus has 5 such arms.
+- **A second `->` (R12):** a `->` that builds pairs is a likely future,
+  since Temper leans away from general varargs (`new Map([a -> b, c ->
+  d])`). Reserving it now means arms keep their meaning when it comes.
 
 ## Implementation notes
 
@@ -276,9 +363,18 @@ must-use mark could take it inverted (see "Future work").
   `Void` body bound to a non-`Void` type parameter should be an error,
   but today only translation catches it (t1488).
 - **`_ = e`** generates the same code as a dropped `Void` call.
-- **Migration:** `temper fmt` can add R3's `;`s. Where a block's value
-  was used (none in the corpus), the block becomes `Void` and the type
-  checker says so.
+- **Migration:** a script, not `temper fmt`, adds R3's `;`s and
+  rewrites R11's separators, since `temper fmt` keeps every token as
+  written. Where a block's value was used (none in the corpus), the
+  block becomes `Void` and the type checker says so.
+- **R11's parse:** in the operator precedence parser, `->` moves from
+  below `,` to above it, and `return`, `throw`, and `yield` above `->`,
+  which also makes `[a -> b, c -> d]` two arrows. A block's statement that's a comma list holding `->` items
+  lifts to the same flat `\case test value` sequence `when` reads
+  today, so the `when` macro doesn't change. The separator errors come
+  from the grammar, which sees whether a `;` between two such
+  statements was written or inserted. `given` guards, which the
+  grammar has never lifted, parse differently but stay unsupported.
 
 ## Future work
 
@@ -306,47 +402,6 @@ must-use mark could take it inverted (see "Future work").
   covers destructuring yet; the nearest is #686
   ([initial thoughts](../../686-object-building/tom/claude-initial-thoughts.md)).
 
-## Proposal: `when` without `;`
-
-*For Tom to decide; not a rule yet.* A `when` body becomes a
-comma-separated list, like other lists, instead of `;`-separated arms:
-
-```temper
-let name = when (k) {
-  0 -> "zero",
-  1, 2, 3 -> "few",
-  else -> do {
-    log(k);
-    "many"
-  }
-};
-```
-
-- **Parsing:** the body parses as a comma list, then regroups: items
-  without `->` join the next item's left side, so `{ a, b -> c, d -> e
-  }` is `{ (a, b) -> c, d -> e }`. That's unambiguous, since an arm's
-  body is one expression with no top-level comma. Trailing items with
-  no `->` are an error. A trailing comma is allowed, and the comma is
-  optional after a block body (`-> do { … }`), as after Rust's match
-  arms. One case per line reads clearly.
-- **`->` building pairs:** if `->` later builds a `core.Pair` outside
-  `when` (and so maps, like Kotlin's `to`), each item's first
-  top-level `->` in a `when` body is the case arrow. A pair in an arm's
-  pattern or body takes parentheses, `1 -> ("a" -> 2)`, and a second
-  top-level `->` in an item is an error asking for them, so neither
-  reading happens silently.
-- **Why `,` and not `|`** between alternatives: `|` already means a
-  union or "or".
-- **Open:** an arm whose body is an assignment (`else -> ok = false`)
-  ends in a comma here, against R3's written `;`; either R3 makes an
-  exception for arm bodies or they're written `do { ok = false; }`.
-- **Migration:** in Temper `main` and the six showcase libraries, 140
-  `when`s in compiled code have 775 arms (`else` included), 26 of them
-  with several alternatives (104 in all), 197 with a `do { … }` body,
-  and 5 whose body is an assignment (4 in std, 1 in Wherewith). Their
-  690 `;`s between arms become commas. The docs add 10 `when`s, 32
-  arms, and 28 `;`s. `temper fmt` can rewrite them all.
-
 ## Evidence
 
 Temper `main` 9672d646 and the six showcase libraries, about 60,000
@@ -361,6 +416,12 @@ lines; details in [claude-study.md](claude-study.md).
 - **R3:** 56 statements gain a `;` in compiled code: 21 block-final
   assignments (10 in `main`, 11 in Chromarite) and 35 statements
   ending in `}` (4 `let`s, 31 Argmas properties); 1 in the docs.
+- **R11, R12:** 140 `when`s in compiled code have 775 arms (`else`
+  included): 690 `;`s between and after arms become `,`s (109 in
+  Temper `main`, 581 in the libraries), 26 arms have several
+  alternatives (104 in all), and 5 bodies are assignments (4 in std, 1
+  in Wherewith). Of arms ending in `}`, docs included, 76 rely on R4's
+  `;` and 174 have a written one. The docs add 10 `when`s, 32 arms, and 28 `;`s.
 - **R6, R7:** no assignment ends a block whose value is used; 2 chains
   and 13 `++`/`--` values in compiled code (9 more in the docs) stay;
   0 bare `=` as a value. 3 docs examples written with named arguments

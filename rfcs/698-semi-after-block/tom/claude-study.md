@@ -278,9 +278,29 @@ stand in), and the C# JetBrains annotations.
 - Chromium's `[[nodiscard]]` use: github.com/chromium/chromium is
   already allowed for Chromium checks, but this would be a new use.
 
-## Study G: `when` arms (proposal)
+## Study G: `when` arms (R11, R12)
 
 Same corpus, a token scanner over `when` bodies: 140 `when`s in
 compiled code with 775 arms, 26 with several alternatives (104 in all),
 197 with `do { … }` bodies, 5 with assignment bodies, and 690 `;`s
-between arms; the docs add 10 `when`s, 32 arms, and 28 `;`s.
+between and after arms; the docs add 10 `when`s, 32 arms, and 28 `;`s.
+
+| Group | `when`s | `;`s |
+|---|---|---|
+| core | 3 | 2 |
+| std | 13 | 65 |
+| funtests | 9 | 21 |
+| testkit | 9 | 21 |
+| Argmas | 7 | 23 |
+| Chromarite | 7 | 52 |
+| Hrefine | 6 | 35 |
+| Kelpto | 54 | 277 |
+| Wherewith | 32 | 194 |
+| docs | 10 | 28 |
+
+Arms ending in `}` (a `,` after a block body, now required),
+docs included: 76 are followed by R4's inserted `;` (a `}` ending the
+line), 146 by a written `;` before the next arm, and 28 by a written
+`;` as the last arm. R4 inserts a `;` before every pattern start tried
+(`2`, `-1`, `+1`, `!x`, `"s"`, `(`, `[`, `is`, `case`, `else`, `new`,
+`@`), checked with #701's parser.
