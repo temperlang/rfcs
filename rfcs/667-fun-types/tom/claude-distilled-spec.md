@@ -6,7 +6,9 @@ from the [fun types study](claude-fun-types-study.md#toms-recommendation-strictl
 stated as numbered rules, with implementation notes kept apart. A draft
 for Mike to compare with his; nothing here is decided.
 
-Tests don't exist yet; each rule names the tests it would need.
+Each rule names the tests it needs. Updated 2026-12-04: F5 and F9
+follow the prototype, and [a closing section](#mikes-notes-and-the-prototype)
+compares the prototype with Mike's README notes of 2026-12-03.
 
 ## Specification
 
@@ -19,7 +21,7 @@ Tests don't exist yet; each rule names the tests it would need.
   subtypes). Bare `fn (A): R` types are removed from the language.
   `@fun interface Name<T>(x: T): R;` is sugar for the full interface
   form. *Tests:* each restriction rejected with its message; `fn (A): R`
-  in a type position rejected with a hint to name it.
+  in a type position rejected with a plain error ("isn't a type; use a @fun interface").
 - **F2. Its signature is its contract.** Parameter names, docs, a
   failure parameter (`throws E`, with `E` bounded by `Error`), and later
   `forbids` clauses live on the interface, once, not on each use.
@@ -50,8 +52,12 @@ Tests don't exist yet; each rule names the tests it would need.
   wide, and errors no wider than its `E`, so `fn (String): Boolean`
   doesn't fit an `apply` taking `AnyValue`, though the reverse does. With no target
   (`let f = fn (x: Int) { x + 1 }`) it's an error suggesting a type,
-  scripts and tutorials included, as in Java and C#. *Tests:* each target position; a misfit literal; the untargeted
-  error.
+  scripts and tutorials included, as in Java and C#. A reference to a
+  generic function is specialized: its type parameters are solved from
+  the interface wanted, as a call's are, so `id` where a
+  `Mapper<String, String>` is wanted is `id<String>`; no function value
+  is itself generic. *Tests:* each target position; a misfit literal;
+  the untargeted error; generic references on every backend.
 - **F6. Converting is explicit.** `Mapper(key)` makes a `Mapper` from
   any function value whose `apply` fits, as F5 would for a literal, as
   Go converts with `T(x)`. It's the only way between names, and visibly
@@ -76,13 +82,15 @@ Tests don't exist yet; each rule names the tests it would need.
 
 ### Hosts
 
-- **F9. Names reach hosts.** In nominal hosts a fun interface is a named
-  type (a Java interface, a C# delegate, keeping parameter names); in
-  structural hosts it's an alias of the host's function type (Python,
-  JS JSDoc, Lua, Rust, C++), so host users pass plain functions. Core's
-  role names map to host standard types where the meaning matches (Java
-  `Function`, `Predicate`, `Comparator`, `Consumer`, `Supplier`; C#
-  `Func`, `Action`, `Predicate<T>`, `Comparison<T>`). *Tests:* each
+- **F9. Names reach hosts.** In Java a fun interface is a
+  `@FunctionalInterface` of its own name, keeping parameter names. In
+  C# it's its signature's `Func` or `Action`, as .NET's guidelines
+  advise, with its name and parameter names in XML docs. Elsewhere it's
+  an alias of the host's function type (Python, JS JSDoc, Lua, Rust,
+  C++), so host users pass plain functions. Core's role names map to
+  host standard types where the meaning matches (Java `Function`,
+  `Predicate`, `Comparator`, `Consumer`, `Supplier`, `BiFunction`,
+  `BiConsumer`; C# `Func`, `Action`, `Comparison<T>`). *Tests:* each
   backend's signature for a library interface and for each core name;
   host code passing a plain function or lambda.
 - **F10. Names are API.** An interface's name and its parameter names
@@ -115,11 +123,10 @@ Tests don't exist yet; each rule names the tests it would need.
   (`key::apply`), a method group in C# (`key.Invoke`, or
   `new Func<…>(key)`). Backends may skip it where both
   sides map to one host type and identity isn't observed.
-- **Java today** picks a `java.util.function` interface by shape and
-  synthesizes `StringStringStringProcedure`-style names otherwise; F9
-  replaces both with named interfaces or meaning-matched JDK types.
-  Generic fun interfaces already reach tmpl; no backend writes their
-  names yet.
+- **Java on `main`** picks a `java.util.function` interface by shape
+  and synthesizes `StringStringStringProcedure`-style names otherwise;
+  F9 replaces both with named interfaces or meaning-matched JDK types,
+  as the prototype does.
 - **Unused declarations** (C++ and Lua emit an interface nobody uses)
   go away.
 - **Migration:** 38 `fn` types in core, std, and the six libraries, 22
@@ -157,3 +164,46 @@ Tests don't exist yet; each rule names the tests it would need.
   F1 keeps "only `AnyValue`". Core's `GeneratorFn` is already such a
   flag in practice: `extends GeneratorFn` on a block lambda tells the
   compiler to make a generator factory, and no value has that type.
+
+## Mike's notes and the prototype
+
+Added 2026-12-04. Mike's README notes of 2026-12-03 and the
+`named-fun-types` prototype branch of the Temper compiler (2026-12-02
+to 12-04) reach the same design independently.
+
+**Two things can't both be true:** (1) every declaration has a type
+that backends translate, and (2) every type is nominal. Both give up
+the first for declarations:
+
+- **Declarations keep signatures,** internal pseudo-types that source
+  code can't write and backends never translate as types. A named
+  function, a method, or a static only ever called directly needs no
+  fun interface. Bare `fn (A): R` in a type position is an error
+  naming core's role name that fits, or suggesting a `@fun interface`.
+- **Real types appear only where a function is a value.** Mike's
+  "boxing" is the prototype's target typing (F5) plus explicit
+  conversion, `Check(p)` (F6). tmpl gives a literal or reference the
+  interface wanted as its type; another interface's value becomes
+  `toFun(fromFun(f))`, which hosts write as nothing except Java's
+  method reference and C#'s wrapping; a reference that only fits gets
+  an adapter literal. So every boxing site is visible in tmpl, as Mike
+  asks.
+- **Statics and exports:** a declared function or static method used
+  as a value goes through the same path; called directly, it keeps its
+  signature. Exported named functions translate as host functions with
+  their signatures, so no conversion helpers to core's role names are
+  needed.
+- **Hosts:** as F9 says. C# also names a non-generic interface inside
+  generated code by a per-file alias (`using IntOp = System.Func<int,
+  int>;`), unless a name would clash; host callers see the `Func`.
+
+**Generic functions as values** are where the prototype stops short.
+Typing accepts `let m: Mapper<String, String> = id` for `id<T>(x: T): T`
+but leaves `T` unknown rather than solving it, and tmpl reports "not
+yet in tmpl: a generic function as a value" on every backend. Mike's
+rule, specializing to the interface wanted, is now part of F5. As he
+asks, it needs extensive tests, especially for hosts whose function
+values can't be generic (lambdas in Java, C#, and Rust; C++'s
+`std::function`), as Kotlin's arrow types can't: direct references, statics,
+generic methods, partly solved type parameters, and references inside
+generic code whose `T` stays a type parameter. To-do t1477 tracks them.

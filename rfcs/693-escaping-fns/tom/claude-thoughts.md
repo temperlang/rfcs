@@ -169,6 +169,55 @@ until a library shows a need that a returned value can't meet.
 `@calledMany` mostly matters for Rust's `FnOnce` against `FnMut`; with
 non-escaping `&mut dyn FnMut` it adds little.
 
+## On Mike's notes of 2026-12-03
+
+Added 2026-12-04, on the README's new sections.
+
+**Motivation.** RFC 659's cycles make the case sharper than the
+backend savings above: a closure record that can't outlive its block is
+scoped like a local, so its captures can't close a cycle, and the cycle
+checker can skip them. That's the benefit on every backend with
+reference counting, not only Rust and C++, and it's why
+non-escaping-by-default matters more than any one optimization.
+
+**Beyond functions.** Mike's "you give this to me, and I won't keep it
+beyond the call", for any input, is the borrow in
+[Toward general borrows](#toward-general-borrows), and his reference
+count point is its payoff: a borrowed argument needs no increment and
+decrement around the call. The rules above are already stated for
+values, not just closures, so they carry over; exported host signatures
+stay as they are either way.
+
+**Vetting with a micro language.** Worth doing, and worth keeping in
+mind until Temper's core is formalized more generally
+([RFC 680](../../680-formal-verification/tom/claude-initial-thoughts.md)):
+a flow-insensitive model, a bounded search for counterexamples, then a
+Lean proof, as [RFC 659's model](../../659-memory-management/lean/README.md)
+did. The rule set here is small, so the model would be too. The five
+rules in [How it's checked](#how-its-checked) map onto its operations:
+
+| Rule | In the micro language |
+|---|---|
+| 1. Stored in a field, global, or collection | assign a local to a field: the global object's (a module variable) or any object's (a field, a collection's slot) |
+| 2. Returned | return a local |
+| 3. Captured by an escaping literal | a closure is a new object whose field holds the capture; storing or returning it is rule 1 or 2 |
+| 4. Passed to an escaping parameter | needs one more instruction, a call, whose effect comes from the callee's notations: an escaping parameter acts as an assignment to the global object's field, a non-escaping one as nothing |
+| 5. Captured by a generator or `async` literal | as rule 3, with the factory's result returned; a pausing body's locals hoisted into an object do the same for the suspension rule |
+
+Two things the model would show:
+
+- **A call instruction is what makes checks modular.** Mike's list has
+  none, so a model without it checks one body at a time against a
+  global; with it, the proof says each function's notations, once
+  checked, hold for its callers too, as RFC 659's `check_extend` does
+  for libraries.
+- **Rule 1 is stricter than needed.** Mike's README allows bookkeeping
+  objects that also don't outlive the call; a flow-insensitive
+  points-to check in the model allows storing a borrowed value in a
+  fresh object that never reaches the global object or a return. The
+  model could measure what that buys before Temper adopts it. When in
+  doubt, start with the strict rule; relaxing it later breaks nothing.
+
 ## Open questions
 
 1. Is a block parameter's default non-escaping for *all* parameters of

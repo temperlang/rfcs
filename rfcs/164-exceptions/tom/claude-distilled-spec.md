@@ -356,3 +356,22 @@ CLI's tests (`crates/tempest/tests/cli.rs`).
   inside. Either required or removed, not optional.
 - std regex's `RegexNode.replace` as a generic extension, so its
   callbacks may fail too.
+- **Explicit causes,** compatible to add later: `new E(…) from x` sets
+  the new error's cause to `x` (an `Error?`), anywhere an error is made,
+  helpers included; an explicit `from` wins over the implicit rule, and
+  `from null` suppresses the handled error as cause. `from` after a
+  `new …(…)` isn't valid today, `cause` stays reserved, and backends
+  already set causes at construction. Until then, an error a helper
+  makes and a handler throws (`orelse throw configErrorOf(e)`) gets no
+  cause, by the static rule. Removing implicit causes later would not
+  be compatible, since hosts see causes (`getCause()`,
+  `InnerException`, `__cause__`).
+- **Converting failures by convention** (Mike's idea, as Rust's `?`
+  with `From`): a function declared `throws F` that calls one throwing
+  `E` would apply a conventional static on `F` (`F.from(e)`; interfaces
+  may have statics) instead of an explicit `orelse throw new F(…)`.
+  Compatible to add later, since it only makes legal what's an error
+  today. Deferred: of 14 conversions in the six libraries, core, and
+  std, 9 add context no factory could infer, and an implicit conversion
+  would hide where a call's error type changes
+  ([analysis](claude-failure-conversion.md)).
