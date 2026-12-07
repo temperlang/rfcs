@@ -42,12 +42,16 @@ Unless we provide general multiple-reader, single-writer exclusion, we need to a
 Functional languages often deal with this in a principled way.
 There's no need for multiple-reader, single-writer exclusion when there's no writing: without mutable values at the top level, or at all, the problem doesn't arise.
 
-Unfortunately, our target audience isn't there.
+Unfortunately, Temper's target audience isn't just FP people.
 If you're used to JavaScript, you might think "I need to declare something, and then have a function that edits it."
 Our goal is to let programmers who haven't learned a particular discipline for managing top-level mutable state use patterns they're familiar with, and get guided toward safe ones.
 
 The team's earlier design notes ([tom/claude-history.md](tom/claude-history.md)) went the same direction: globals are immutable, except for a small set of types that are safe as globals, such as caches of immutable keys and values, and registry lists.
 They also noted that a top-level 64-bit integer that's assigned more than once, mapped to an atomic type, avoids torn writes.
+
+----
+
+Temper encourages a quasi-notebooking style for top-levels.  Like ObservableHQ, top-levels are reordered based on dependency analysis.  Anything that reads a top-level is ordered after its declaration, and anything that assigns a top-level is weakly ordered before reads.
 
 ## Proposal
 
