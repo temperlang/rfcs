@@ -81,7 +81,8 @@ tests by crate and function.
   invariant, and their names convert between their instances",
   "overloads differing only in @fun interfaces", "only an interface may
   be @fun".
-- **F5. Every function value needs a `@fun` interface wanted.** A
+- **F5. A function value takes its `@fun` interface from where it
+  stands.** A
   function literal (or trailing block), or a reference to a declared or
   imported function or method, takes the interface wanted where it
   stands, as `[]` or `null` does: a declared type, an assignment, an

@@ -132,3 +132,52 @@ For Mike and Tom:
    a per-actor default?
 7. Which backends go first? BEAM has no Temper backend yet, so JS
    workers and Java threads may be where the semantics get tested.
+
+## 2026-12-07: the `std/actors` sketch
+
+By Claude Code (Claude Opus 5.5), 2026-12-07, for Tom.
+
+**What changed:** Mike sketched `Actor<STATE, MESSAGE, RESPONSE>`, a
+`@connected Mailbox`, `MailboxEntry`, `MailboxAndInbox`, and an `Inbox`
+fun interface (README.md:161-246), and started a step-by-step section
+that's still a TODO (line 257).
+
+**Points, most important first:**
+
+1. **One `RESPONSE` type per actor loses "requests feel like method
+   calls".** The draft promised an interface whose methods return
+   promises (lines 134-141); with a single `RESPONSE`, every request answers
+   with one type, so callers need a union and a cast. A sealed message
+   interface whose cases each name their response type would keep the
+   promise.
+2. **`supports ByteEncoding<STATE>` (line 182) depends on RFC 670, and
+   reads wrong there.** In 670, `X supports M<X>` says X itself
+   supports M; here it's STATE's encoding. 670's form would be
+   `STATE supports ByteEncoding<STATE>` on the type parameter. Also,
+   `ByteCodec`, `ByteEncoding`, 664's `BinaryCodec`, and 670's
+   `ByteUnpacking` are four names for one idea; RFC 663 settled on
+   `Bytes`.
+3. **`popBlocking(): Promise<…>` (line 206).** The name says blocking,
+   the type says async. The earlier notes above favored plain
+   generators to avoid async poisoning; worth deciding which.
+4. **`isEmptyAndClosed()` beside `pop()` invites check-then-act races**
+   once several threads touch a mailbox. One call that returns an
+   entry, "empty for now", or "closed" is safer.
+5. **Syntax slips:** `run()` has no return type (line 197); line 219
+   writes bounds inside type arguments; `static new` (line 218) uses a
+   keyword as a name. Typos: "Actor enables classes extend it" (line
+   163), "messages send to" (line 201).
+6. **Keep it light.** This puts six public types into `std`. The review
+   above suggested the language part be only "what is mobile"; this
+   sketch fits that if it stays in `std/actors` and backends opt in.
+
+**Translation:** `Mailbox` maps well to Java's `BlockingQueue`, C#'s
+`Channel<T>`, Python's `queue.Queue`, and a JS worker's `onmessage`; Lua
+has no threads in the standard library, so it would opt out.
+
+**Good:** the mailbox/inbox split keeps enqueueing out of the actor's
+hands, and codecs on the actor answer open question 2 (encoders are
+written, not derived) for now.
+
+**Questions for Mike:** per-message response types or one per actor?
+Promise-based or generator-based mailbox?
