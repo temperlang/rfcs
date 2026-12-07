@@ -150,7 +150,21 @@ Worked out while building it, on the `object-spread` branch.
   properties *are* its parameters. Alternatives:
   - **Any class with readable same-named properties:** structural and
     surprising (getters, renames). Deferred to #686, and relaxing to it
-    later is backward compatible.
+    later is backward compatible. For example, `{ ...d, y: "b" }` of
+
+    ```temper
+    class D {
+      private x_: String;
+      public y: String;
+      public constructor(x: String, y: String) { this.x_ = x; this.y = y; }
+      public get x(): String { x_ }
+    }
+    ```
+
+    would read the getter `x` and pass it to the constructor's `x`,
+    which match by name only. A spread never reads a private property,
+    inside the class or out, so its meaning doesn't depend on where
+    it's written.
   - **No checks:** wrong copies on some classes.
 - **Defaults (S8):** round-tripping is `@data`'s own promise, and
   spreads rely on it to give the same values as writing every property
@@ -210,37 +224,6 @@ do {
   };
   console.log("${spreadOutOfOrderProps}");
   //!logs "C(1, 2, 12, 11, 10)"
-}
-```
-
-### Forbidden by this RFC: a getter over a private property
-
-**This spread is an error under 694:** `D` isn't `@data`, and couldn't
-be, since its constructor is custom and `x_` isn't a parameter (S7,
-S8). It's here as a test of that error, and as an example for #686,
-which considers spreading a class's public interface: the constructor's
-`x` and the getter `x` match by name only, which is what makes the
-structural spread surprising (*Rationale*).
-
-```temper
-class D {
-  private x_: String;
-  public y: String;
-
-  public constructor(x: String, y: String) {
-    this.x_ = x; this.y = y;
-  }
-
-  public get x(): String { x_ }
-
-  public toString(): String { "D(x=${x}, y=${y})" }
-}
-
-do {
-  let ab = new D("a", "b");
-  let cb = { ...ab, x: "c" }; // error under 694: D isn't a @data class
-  console.log("${cb}");
-  // If #686 allows it: "D(x=c, y=b)"
 }
 ```
 

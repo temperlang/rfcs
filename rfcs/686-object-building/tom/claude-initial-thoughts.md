@@ -113,9 +113,14 @@ building, since they can only loosen #694's rules (code valid under
   (a DTO into a domain class) and classes without `@data`.
 - **Several spreads,** later ones winning, with only each property's
   final provider read; and spreads after explicit properties.
-- **Loosening `@data`:** custom constructors (validation), private
-  properties (spreads only inside the class), defaults other than
-  `null` (which then interact with null meaning "use the default").
+- **Loosening `@data`:** custom constructors (validation), defaults
+  other than `null` (which then interact with null meaning "use the
+  default"). Not private properties: `@data` stays all-public.
+- **Spreads never read private properties** (Tom, 2026-12-07): a spread
+  means the same inside and outside a class. Private storage behind
+  public getters (#694's `D`) fits structural spread, which reads only
+  the public interface; the open question there is round-tripping (a
+  getter that doesn't return what the constructor took).
 - **Native host data shapes** for `@data` classes (C# and Java records,
   Python dataclasses, Rust structs with visible fields and derived
   traits), with value equality, copying, and printing; reconcile with
