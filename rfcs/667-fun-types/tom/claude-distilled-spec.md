@@ -16,14 +16,18 @@ tests by crate and function.
 - **F1. A `@fun` interface is the only function type,** short, `@fun
   interface Pred(x: Int): Boolean;`, or long, with one `apply` method;
   `export` goes before or after `@fun`. A bare `fn (Int): Boolean`
-  where a type goes is an error ("isn't a type; use a @fun interface").
+  where a type goes, a result's or a bound's too, is an error ("isn't a
+  type; use a @fun interface").
   Declared functions and methods keep signatures, which source code
   never writes as types. A `@fun` interface is an interface, not a
   class, with one member, an abstract `apply` (no body), and no other
-  (so no `@json`); type parameters go on the interface, not `apply`;
-  `apply` has no optional parameters and may `throws Bubble`. Its only
-  supertype is `AnyValue`, and nothing extends it. No `is` or `as`
-  names it, not even from `Pred?` (use `!= null`). Its signature never
+  (so no `@json`); type parameters go on the interface, not `apply`,
+  which needn't use them all or in order (`Tagged<T>(x: Int): Int`,
+  `Flip<A, B>(b: B): A`); `apply` has no optional parameters and may
+  `throws Bubble`. It extends nothing, and nothing extends it. Its
+  values are `AnyValue`s, as every value is, but no `is` or `as`, nor a
+  `when`'s `is`, names it, so none gets one back from an `AnyValue`, not
+  even from `Pred?` (use `!= null`). Its signature never
   reaches the interface itself, directly, through other `@fun`
   interfaces, or through type arguments (`List<Rec>`); through a class
   is fine. Each breach is an error.
@@ -34,12 +38,18 @@ tests by crate and function.
   interfaces as the function types they stand for, as Kotlin Temper
   reports them", "apply has no optional parameters", "a @fun
   interface's signature never reaches itself", "no as from Pred? to
-  Pred"; temper-frontend `fun_interface_export_either_order`.
+  Pred"; temper-frontend `fun_interface_export_either_order`; testkit
+  `functions` (`AnyValue`s; type parameters out of order, unused, and
+  bounded).
 - **F2. A `@fun` value's only member is `apply`:** `p(x)` calls it, and
   `p.apply(x)` means exactly `p(x)`. Anything else, `p.toString()`,
   `p == q`, or `p.apply` uncalled, is an error ("use `p`" for the last).
+  A string template shows each part by its `toString()`, checked as that
+  call is, so `"${p}"` is the same error, as is a part of any type
+  without one.
 
-  *Tests:* "p.apply(x) is p(x)", "a @fun value has no other members".
+  *Tests:* "p.apply(x) is p(x)", "a @fun value has no other members",
+  "a template's part shows by its toString, as a call of it does".
 - **F3. Core names the roles callbacks play**
   (`lib/core/functions.temper.md`), and core's and std's members use
   them:
@@ -73,14 +83,15 @@ tests by crate and function.
   with a matching `apply`; a `@fun` value is a value of no other type
   but `AnyValue`. The error suggests F7: "A Pred isn't a Check; to
   convert it, write `Check(p)`", at the operand where one is a branch
-  of `if`, `when`, or `??`. Since hosts may see one type, an
-  `@overload` set of methods whose members differ only in `@fun`
-  interface parameter types is an error.
+  of `if`, `when`, or `??`. `@overload` sets need no rule of their own:
+  a call names the member that fits it best, and hosts see only
+  members' own names, so members may differ only in `@fun` interfaces,
+  or in type arguments that some hosts erase.
 
   *Tests:* "named @fun interfaces are nominal", "@fun interfaces are
   invariant, and their names convert between their instances",
-  "overloads differing only in @fun interfaces", "only an interface may
-  be @fun".
+  "overloads resolve by Temper's types, which hosts never see", "only an
+  interface may be @fun".
 - **F5. A function value takes its `@fun` interface from where it
   stands.** A
   function literal (or trailing block), or a reference to a declared or
@@ -109,8 +120,9 @@ tests by crate and function.
     `Void` function fits a `Void` `apply`; bubbling only if `apply` may;
     optional parameters fit only at full arity. A literal's undeclared
     parameter types are `apply`'s; its parameter names needn't be. A
-    literal for a `Void` `apply` drops its last value, as any `Void`
-    function body does.
+    literal for a `Void` `apply` drops its last value, as a statement's
+    value is dropped: what of it may do something still runs (`fn (n) {
+    f(n) * 2 }` runs `f(n)`).
   - **A generic function is specialized:** its type parameters are
     solved as a call's are, from `apply`'s parameters, then its result
     (`id` as a `Mapper<String, String>` is `id<String>`), within an
@@ -119,14 +131,15 @@ tests by crate and function.
     generic (F6).
 
   *Tests:* "function literals and references take the @fun interface
-  each place wants", "a function value needs a @fun interface wanted"
-  (`AnyValue`, untyped list, bare `T`, explicit type arguments, a
-  call's type wanted), "targets through when, Pred?, and ??", "R solved
-  from a literal's body and a reference's result", "a function fits a
-  @fun interface only soundly" (wrong parameter count, an `Int` result
-  where a `Consumer` is wanted, a `Void` literal's last value), "function
-  types compared part by part, as Kotlin Temper reports them", "a
-  generic function as a value takes the interface's type arguments", "a
+  each place wants", "a function value takes its @fun interface from
+  where it stands" (`AnyValue`, untyped list, bare `T`, explicit type
+  arguments, a call's type wanted), "targets through when, Pred?, and
+  ??", "R solved from a literal's body and a reference's result", "a
+  function fits a @fun interface only soundly" (parameters and results
+  part by part, bubbling, optional parameters, wrong parameter count,
+  an `Int` result where a `Consumer` is wanted, a `Void` literal's last
+  value), "a generic function as a value takes the interface's type
+  arguments", "a
   generic function as a value needs its type parameters solved", "a
   function literal needs a type wanted", "a function reference needs a
   type wanted", "method references bind early" (reassigned local and
@@ -134,7 +147,7 @@ tests by crate and function.
   "a literal's parameter names needn't be apply's", "a trailing block
   goes to a @fun interface's parameter"; temper-frontend
   `imported_function_passed_to_filter`; testkit `generic-references`,
-  `functions`.
+  `functions` (a `Void` literal's last value, pure and not).
 - **F6. A function literal in a `let` or `var`.** An untyped `let f =
   fn (x: Int): Int { … }` declares a function, exactly as `let f(x:
   Int): Int { … }` does, with the same requirements and its name `f`
@@ -154,8 +167,8 @@ tests by crate and function.
   in hosts, the same errors as `let f(…)` for missing types), "a typed
   literal calls itself by its let's name" (and a `var`'s can't, locally
   and at module level), "a generic function literal is only an untyped
-  let's value", "a function value needs a @fun interface wanted" (an
-  untyped `var`); testkit `functions`.
+  let's value", "a function literal needs a type wanted" (an untyped
+  `var`); testkit `functions` (in methods too, reading the instance).
 - **F7. Converting is explicit.** `Check(p)` makes a `Check` of any
   function value that fits it (F5), the only way between names; `Check
   { y => y > 1 }` takes a trailing block. Its argument is a place that
@@ -198,7 +211,12 @@ tests by crate and function.
   throw exceptions other than Temper's own. A call, `p(x)` or
   `p.apply(x)`, is the host's function call, `p(x)`, except in Java,
   which calls the interface's own method (`p.test(x)`, `k.apply(i)`).
-  There's no parameter limit.
+  There's no parameter limit. An `orelse` around a call of a function
+  that may bubble, `f(n) orelse -1`, also catches what a host's
+  function throws (JS and C# anything, Java a `RuntimeException`,
+  Python an `Exception`, Lua any error), so a host callback's own
+  failure becomes the fallback; how bubbles meet host exceptions is RFC
+  164's to settle.
 
   | Host | Core's role names | `export @fun interface Tick(i: Int): Void;` |
   |---|---|---|
@@ -230,9 +248,14 @@ tests by crate and function.
   adapter, a method reference. Making a role-typed parameter nullable
   changes its Java type, from `IntPredicate` to `Predicate<Integer>`.
 
-  *Tests:* testkit `functions` (with `p.apply(x)`, and a 17-parameter
-  `@fun` interface, past C#'s `Func`), `generic-references`,
-  `async-turns`, `modules`, `imports-library`, `testing`, every
+  *Tests:* testkit `functions` (with `p.apply(x)`, a 17-parameter
+  `@fun` interface, past C#'s `Func`, which C# host code passes and
+  calls, and every row of Java's table,
+  called, passed to core, and with `apply`), `generic-references`,
+  `async-turns` (shapes host code passes and calls: a nullable role, a
+  `Comparator`, a generic `Mapper`, a role Temper returns, and `orelse`
+  around a host callback), `modules`,
+  `imports-library`, `testing`, every
   backend's goldens; each backend's `tests/host/`; temper-be-csharp
   `fun_aliases_only_unclashed`, `fun_docs_read_as_signatures`;
   temper-be-rust `class-edges`.
@@ -280,7 +303,10 @@ tests by crate and function.
   `<c>int IntOp(int x)</c>`. JS re-`@typedef`s callbacks in the
   module's public file. Lua's aliases have no value, so no table holds
   them. Python and Rust write the bare function type when the alias
-  can't carry the type parameters (out of order, or unused). Rust puts
+  can't carry the type parameters (out of order, or unused), and C# and
+  Rust give a call's type arguments where a parameter's interface drops
+  one (`tagged::<bool>(t)`). Rust and C++ box a `@fun` value as an
+  `AnyValue` (`fun_any_value`, `any_box`). Rust puts
   a generic type's statics in an `impl` over its parameters' bounds
   (`impl Box<()>`), so they need no type arguments, `Box::wrap(14)`,
   since Rust can't infer an unused one (E0283). Java declares its own
@@ -291,7 +317,10 @@ tests by crate and function.
 - **Self-calling literals:** a literal naming its own `let` is tmpl's
   local function group, as a declared local function is; C# writes it
   as a local function; at module level Java reads a `final` static its
-  static block hasn't assigned yet as `Global.r`, and C# as `r!`.
+  static block hasn't assigned yet as `Global.r`, and C# as `r!`. In a
+  method, a group's functions read its instance: Java as `Outer.this`,
+  JS from a `const` before the `function`, and Rust and C++ from a field
+  of the group's struct.
 - **Known gaps:** Rust can't yet write a local function group (a
   self-calling literal or declared local function) in a generic
   function; not yet: C# and C++ calling a generic class's statics, and
