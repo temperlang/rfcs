@@ -2,7 +2,7 @@
 
 Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
 
-Last updated: 2026-11-26
+Last updated: 2026-12-07
 
 Status: Draft
 
@@ -39,10 +39,13 @@ Each rule names its tests: settle cases in the compiler's
 
 - **S1. Meaning.** `{ ...old, a: e1, b: e2 }` is the object literal of
   `old`'s class that gives every constructor parameter: `a` and `b` as
-  written, the rest read from `old` by name. *Tests:* "a spread copies the
-  properties it doesn't give"; spreads.
-- **S2. Order.** `old` is evaluated once, before `e1`, then `e2`.
-  *Tests:* spreads.  (MVS: I.e. order of evaluation of expressions is left to right, and as-if pun expansion has been done)
+  written, the rest read from `old` by name, as the written-out literal
+  would read them. So a private property spreads only where that literal
+  could read it: inside its class, from any instance. *Tests:* "a spread
+  copies the properties it doesn't give"; spreads.
+- **S2. Order.** Left to right, as if the spread were written out: `old`
+  is evaluated once, before `e1`, then `e2`, whatever the constructor's
+  parameter order. *Tests:* spreads.
 - **S3. Construction.** The class's constructor runs, so its checks apply.
   The copy is shallow:
 
@@ -52,13 +55,14 @@ Each rule names its tests: settle cases in the compiler's
 
   *Tests:* spreads.
 - **S4. Which spreads.** For now: exactly one spread, written first, of a
-  value whose type is a `@data` class; that class is built. Anything else
-  is an error. *Tests:* "spreads report what they can't copy", "a spread
-  names its class only as old's", "a spread of a value whose type is
-  unknown reports only why". (MVS: Agree, we can punt on combined spreads for now and hash them out if there's a use case for them)
+  value whose type is a `@data` class; that class is built, so a spread
+  never names a `class:` of its own. Anything else is an error. *Tests:*
+  "spreads report what they can't copy", "a spread names its class only
+  as old's", "a spread of a value whose type is unknown reports only
+  why".
 - **S5. Types.** The result is checked against the type wanted as the
   written-out literal would be, with the same messages. *Tests:* "a spread
-  that doesn't fit the type wanted reports as its literal does".  (MVS: I.e. no spread of the `class` pseudo property)
+  that doesn't fit the type wanted reports as its literal does".
 - **S6. `orelse` in properties.** Any property's value may use `orelse`,
   not just the first one's:
 
@@ -101,8 +105,6 @@ Each broken rule is an error naming it:
 }
 ```
 
-MVS: Inside a type's definition, are `private` proprties available to spread?
-
 ## Implementation notes
 
 Worked out while building it, on the `object-spread` branch.
@@ -132,7 +134,7 @@ Worked out while building it, on the `object-spread` branch.
   1,939 Temper files found only former parse errors changed.
 - **Generic classes (S5):** a spread whose given values bind a type
   parameter two ways depends on the general fix for such calls on another
-  branch; checked once both merge (t1143).
+  branch; checked once both merge.
 - **Backend fixes found by the shared tests:** Rust now ends `if` chains
   that end in a value or panic as tail values. Lua no longer assigns
   `error("panic")`.
@@ -179,12 +181,13 @@ Worked out while building it, on the `object-spread` branch.
   parse errors changed.
 - Surveyed libraries' generated code compared before and after.
 
-### Order of Operations
+### Order of evaluation (S2)
 
-Using ++ to test that properties are done in order.
+For the `spreads` program: `++` shows the given values are evaluated in
+written order, not parameter order.
 
-```ts
-class C(
+```temper
+@data class C(
   public a: Int32,
   public b: Int32,
   public c: Int32,
@@ -197,7 +200,7 @@ class C(
 do {
   let oneTwoThreeFourFive = new C(1, 2, 3, 4, 5);
   let j = 10;
-  let spreadAndOutOfOrderProps = {
+  let spreadOutOfOrderProps = {
     ...oneTwoThreeFourFive,
     e: j++,
     d: j++,
@@ -208,13 +211,16 @@ do {
 }
 ```
 
-### Private and Getter
+### Forbidden by this RFC: a getter over a private property
 
-A constructor input is assigned to a private property but exposed via a getter.
+**This spread is an error under 694:** `D` isn't `@data`, and couldn't
+be, since its constructor is custom and `x_` isn't a parameter (S7,
+S8). It's here as a test of that error, and as an example for #686,
+which considers spreading a class's public interface: the constructor's
+`x` and the getter `x` match by name only, which is what makes the
+structural spread surprising (*Rationale*).
 
-The public interface is what we spread.
-
-```ts
+```temper
 class D {
   private x_: String;
   public y: String;
@@ -230,12 +236,11 @@ class D {
 
 do {
   let ab = new D("a", "b");
-  let cb = { ...ab, x: "c" };
+  let cb = { ...ab, x: "c" }; // error under 694: D isn't a @data class
   console.log("${cb}");
-  //!logs "D(x=c, y=b)"
+  // If #686 allows it: "D(x=c, y=b)"
 }
 ```
-
 
 ## Documentation
 
@@ -255,7 +260,7 @@ do {
   { ...p2 }`), or none, the spread's own class stays, as today.
 - **Native host data shapes** for `@data`: records, dataclasses, and
   Python's `dataclasses.replace`.
-- **Lua:** fast construction for trivial constructors (t1126), which
+- **Lua:** fast construction for trivial constructors, which
   would help spreads and object literals alike.
 - **A spread changing a type argument** (`{ ...p, second: "s" }` for a
   `Two<Int>`): checked once the general fix for type parameters bound

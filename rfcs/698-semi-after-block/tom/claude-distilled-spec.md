@@ -201,15 +201,17 @@ what one means.
 
 ## `when` arms
 
-- **R11. `,` separates `when` arms.** A `when` body is a comma list,
-  like other lists. Items with no `->` join the next item's patterns,
-  so `1, 2, 3 -> "few"` is one arm with three alternatives. A trailing
-  `,` is allowed; a `,` right before `->` (`1, 2, -> b`) isn't.
+- **R11. `,` separates `when` arms, and `or` an arm's alternatives.**
+  A `when` body is a comma list, like other lists, and a `,` always
+  ends an arm. An arm's alternatives are joined by the word `or`, so
+  `1 or 2 or 3 -> "few"` is one arm with three alternatives, and `is A
+  or is B -> …` and `0 or is C -> …` work too. A trailing `,` is
+  allowed; a `,` right before `->` (`1 or 2, -> b`) isn't.
 
   ```temper
   let name = when (k) {
     0 -> "zero",
-    1, 2, 3 -> "few",
+    1 or 2 or 3 -> "few",
     is Big -> return null,
     else -> do {
       log(k);
@@ -221,6 +223,21 @@ what one means.
   - An arm's body ends at the next top-level `,`, after `return`,
     `throw`, or `yield` too: `->` binds more tightly than `,` and more
     loosely than any operator of an expression.
+  - `or` binds more tightly than `->` and more loosely than any other
+    operator in an arm's patterns, so `x > 0 or x < -5 -> …` is two
+    comparisons, `a || b or c -> …` two alternatives, and no
+    parentheses are needed.
+  - `or` anywhere else is an error: "`or` separates a `when` arm's
+    alternatives", in an arm's body, in parentheses within a pattern,
+    and outside `when`. Being an operator word, `or` can't be a
+    declared name (`let or = …` is that error), but a name `or` still
+    works wherever an operand must go: `f(or)`, `(or: Or)` as a
+    parameter, `x.or(y)`, `!or.isEmpty`, and `i < or.length`.
+  - A `case` pattern may be an alternative: `case f(1) or 2 -> …`.
+  - A `,` after an item with no `->` that an arm follows, where `,` once
+    joined alternatives (`1, 2 -> a`), is an error: "Use `or` between a
+    `when` arm's alternatives, not `,`". The items still parse as that
+    arm's alternatives.
   - A `;` between or after arms is an error: "Use `,` between `when`
     arms, not `;`". A missing `,` is "Expected `,` between `when`
     arms", including after a `}` that ends a line, where R4 puts a `;`:
@@ -230,7 +247,15 @@ what one means.
     today.
 
   *Tests:* *(new)* "when arms separated by commas, with a trailing
-  comma", "alternatives join the next arm", "an arm's body ends at a
+  comma", "when alternatives joined by or: values, is types, mixed,
+  and else", "or binds more loosely than any operator in a when arm's
+  patterns", "when alternatives over lines, with or starting or ending
+  a line", "or outside a when arm's patterns is an error, lifting as its
+  left operand", "or as a name in arguments, parameters, and member
+  access, but not in a let", "or as a name after an operator that needs
+  an operand", "a case pattern as a when arm's alternative, before or
+  after or", "a comma between when alternatives is an error that
+  suggests or, and the arm parses", "an arm's body ends at a
   comma, after return too", "`;` between when arms is an error, and both
   arms parse", "a trailing `;` after the last arm is an error", "a
   missing comma between arms on one line, and after a `}` that ends a
@@ -239,8 +264,12 @@ what one means.
   `settle/macros.cases`, "a trailing pattern with no `->` is a missing
   case value"; the existing "match" case and the Kotlin cases
   `whenBlock`, `whenCurlyIs`, `caseInArrow`, `caseKeywordWhenCases`,
-  and `whenCaseBreaks`, rewritten with commas; testkit and funtest
-  programs keep their output.
+  and `whenCaseBreaks`, rewritten with commas and `or`; in
+  `fmt/lists.cases`, "a `when` arm's alternatives stay on its line, and
+  lines starting or ending with `or` indent under the arm", "`or` gets
+  a space on each side", and "a comment between a `when` arm's
+  alternatives stays with them"; testkit and funtest programs keep
+  their output.
 - **R12. An arm's body is one expression, not a statement.**
   - **A second top-level `->`** in an arm, in its patterns or its body,
     is an error: "Use parentheses around `->` inside a `when` arm: `1 ->
@@ -333,10 +362,30 @@ must-use mark could take it inverted (see "Future work").
 - **`,` between arms (R11):** arms are items of a list, so they take
   the list separator, and a `when` used as a value no longer mixes in
   `;`s that look like statement ends (`let y = when (k) { 1 -> "a",
-  else -> "b" };`). Alternatives keep `,` rather than `|`, which
-  already means a union or "or"; the regrouping keeps them unambiguous,
-  since an arm's body has no top-level `,`. C#'s `switch` expressions
-  and Rust's `match` separate arms with `,` too.
+  else -> "b" };`). C#'s `switch` expressions and Rust's `match`
+  separate arms with `,` too.
+- **`or` between alternatives (R11):** with `,` between arms, a `,`
+  that joined alternatives too read ambiguously (`1, 2 -> a` looks like
+  two arms). `|`, as in Rust, binds more tightly than comparisons, so
+  `x > 0 | x < -5 -> …` would silently parse as `x > (0 | x) < -5`
+  unless `|` got a rule of its own in patterns, and `is A | is B` would
+  misparse too. A word placed just above `->` needs no other
+  precedence change, has no bitwise meaning to clash with, and reads
+  as in C# 9's patterns (`1 or 2`). The cost is one more operator word,
+  and a small one: `or` is a keyword in Python, Lua, and C++, so it was
+  already a poor name for anything a library exports.
+- **Other separators considered for alternatives (R11):**
+  - **`;` between arms,** as before this RFC: arms then look like
+    statements, and a `when` used as a value mixes in `;`s that read
+    as statement ends.
+  - **Commas with a rule** (a `,` joins alternatives when the item
+    before it has no `->`): works, but the same `,` means two things
+    and `1, 2 -> a` reads as two arms at a glance.
+  - **`|` with a pattern-only precedence:** one operator, two
+    precedences depending on where it stands.
+  - **`||`:** closer in precedence, but it's a Boolean operator on
+    values, so `is A || is B` and `1 || 2` would read as logic, not
+    alternatives.
 - **Assignment arms (R12):** an exception to R3 for arm bodies would
   make `x = 1` the one assignment statement with no `;`; `do { x = 1;
   }` keeps R3 whole, and the corpus has 5 such arms.
@@ -368,17 +417,21 @@ must-use mark could take it inverted (see "Future work").
   block becomes `Void` and the type checker says so.
 - **`temper fmt` for R11:** a `when` body isn't an ordinary list, so
   fmt lays it out by the arms the grammar groups, not by its commas:
-  one arm per line, alternatives together on their arm's line (`1, 2,
-  3 -> "few",`), or, where written over lines, continuing indented
-  under the arm's start (fmt has no line width); an arm list never
+  one arm per line, alternatives together on their arm's line (`1 or 2
+  or 3 -> "few",`), or, where written over lines, continuing indented
+  under the arm's start, as any line starting or ending with an infix
+  operator does (fmt has no line width); an arm list never
   hugs onto one line. Ordinary lists, including a
   future `[a -> b, c -> d]`, keep their usual layouts. fmt's `when`
   cases move to commas.
 - **R11's parse:** in the operator precedence parser, `->` moves from
-  below `,` to above it, and `return`, `throw`, and `yield` above `->`,
+  below `,` to above it, and `return`, `throw`, `yield`, and the new
+  infix `or` above `->`,
   which also makes `[a -> b, c -> d]` two arrows. A block's statement that's a comma list holding `->` items
   lifts to the same flat `\case test value` sequence `when` reads
-  today, so the `when` macro doesn't change. The separator errors come
+  today, each `or` alternative its own `\case`, so the `when` macro
+  doesn't change. A stray `or` lifts as its left operand after its
+  error. The separator errors come
   from the grammar, which sees whether a `;` between two such
   statements was written or inserted. `given` guards, which the
   grammar has never lifted, parse differently but stay unsupported.

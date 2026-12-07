@@ -23,6 +23,18 @@ for test dependencies and a `--prod` build. He also added the RFC to
    `#[doc(hidden)]` or a `test-support` feature, C#
    `[EditorBrowsable(Never)]`, Java and Python doc notes, a JSDoc
    `@internal`. The `--prod` TODO (line 328) is the stronger version.
+   (tom says: in some backends, i presume we'll just filter to different files. we did that in ktemper before on at least some backends, and i hope we're still doing that in tempest where appropriate)
+   *Claude, in reply:* the compiler already does this, for every
+   backend tried, by reach rather than by mark: what only tests reach
+   goes into the test output (Python's, JS's, and Lua's tests files,
+   Java's and C#'s test classes, Rust's `#[cfg(test)]`; C++ unchecked),
+   and a build without tests leaves it out. So a non-exported helper
+   that only tests use needs no `@testonly`. The gap is exported
+   helpers: they're library roots, so they ship. `@testonly` on one
+   could simply move it into the test partition. What's left to settle
+   is helpers meant for *other* libraries' tests, which need a home
+   users opt into: a Maven test-jar, a Rust feature, npm
+   `devDependencies`, and so on per backend.
 3. **Spelling.** Core's decorators are camelCase (`@keepTest`,
    `@mayDowncastTo`, `@partialImu`), so `@testOnly` would match.
 4. **A lighter v1.** The core check on top-level declarations is small
