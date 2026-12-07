@@ -24,8 +24,9 @@ tests by crate and function. *(new)* marks tests still to write.
   never writes as types. An untyped `let f = fn (x: Int): Int { … }`
   declares a function, exactly as `let f(x: Int): Int { … }` does, with
   the same requirements and its name `f` (Tom and Mike's intent for the
-  short form); a typed `let p: Pred = fn …` holds a value, and a `var`
-  of a function needs a type. A `@fun` interface is an interface, not a
+  short form); a typed `let p: Pred = fn …` holds a value, and its literal may call
+  itself by `p`; a `var` of a function needs a type, and its literal
+  can't name the `var` (it may hold another value by then). A `@fun` interface is an interface, not a
   class, with one method, `apply`, and no other member (so no `@json`);
   type parameters go on the interface, not `apply`; `apply` has no
   optional parameters and may `throws Bubble`. Its only supertype is
@@ -96,10 +97,12 @@ tests by crate and function. *(new)* marks tests still to write.
   `Pred`. The interface must be known; its type arguments may come from
   other arguments, explicit type arguments, the type wanted, or the
   value itself (declared types, or a literal's body result: `ls.map { x
-  => x.toString() }` solves `R`). Anything else is an error: "f needs a
-  declared type, such as a @fun interface", as an untyped `var`,
-  `AnyValue` wanted, an untyped list literal, or a parameter of bare
-  type `T` that nothing else solves.
+  => x.toString() }` solves `R`). Anything else is an error: an untyped `var` ("v needs a declared @fun
+  interface type, since a function literal has no type of its own"),
+  `AnyValue` wanted ("A function literal needs a @fun interface type
+  here, not AnyValue"), an untyped list literal, or a parameter of bare
+  type `T` that nothing else solves ("…needs a @fun interface type
+  here: give it one, as in `let p: Predicate<Int> = …`").
   - **A method reference binds early:** `e.m` evaluates `e` once, where
     the reference stands, as Java's `k::m`, C#'s method groups, and
     Python's bound methods.
@@ -130,7 +133,8 @@ tests by crate and function. *(new)* marks tests still to write.
   interface's parameter"; testkit `generic-references`, `functions`.
   *(New:)* "a function value needs a @fun interface wanted" (`AnyValue`,
   untyped list, untyped `var`, bare `T`, explicit type arguments); "an
-  untyped let of a literal declares a function" (called, referenced
+  untyped let of a literal declares a function", "a typed literal calls
+  itself by its let's name" (called, referenced
   where a @fun interface is wanted, hoisted, exported, named in hosts,
   same errors as `let f(…)` for missing types); "R solved from a
   literal's body and a reference's result"; "targets through when,
@@ -266,10 +270,14 @@ tests by crate and function. *(new)* marks tests still to write.
 - **Kotlin Temper** accepts bare function types, structural and unsound
   fits, extending one, and untyped `var`s of literals, and parses F7's form the old
   way (`fn-colon` in `compat/deviations.py`).
-- **Known gaps:** `p ?? inc` for `p: Predicate<Int>?` where a
-  `Mapper<Int, Int>` is wanted isn't reported (t1496); not yet: C# and
-  C++ calling a generic class's statics, and references to `@overload`
-  methods.
+- **Self-calling literals:** a literal naming its own `let` is tmpl's
+  local function group, as a declared local function is; C# writes it
+  as a local function; at module level Java reads a `final` static its
+  static block hasn't assigned yet as `Global.r`, and C# as `r!`.
+- **Known gaps:** Rust can't yet write a local function group (a
+  self-calling literal or declared local function) in a generic
+  function (t1557); not yet: C# and C++ calling a generic class's
+  statics, and references to `@overload` methods.
 - **Migration:** core, std, docs, and tests use named interfaces;
   libraries name their `fn` types, mostly with core's names (14 in
   Chromarite, Ordable, and Wherewith).
