@@ -158,6 +158,105 @@ That may be a way to bridge actors as agents in the actor model and actors
 as publicly accessible members of a service-oriented architecture.  Either
 way, actor references with trust built in would be good.
 
+### Changes to core & std
+
+Actor enables classes extend it to operate in an isolated memory-space;
+they can fail independently of the runtime that spawned them and which
+delegates tasks to them.
+
+They have type parameters that describe things that can be sent
+back and forth between client runtimes, and the actor's isolated runtime.
+The *ByteCodec*s explain how messages and responses are translated back
+and forth.  It supports encoding its initial *STATE* so that the state
+can be unpacked by the isolated runtime support code before the *Actor*
+is fully instantiated.
+
+```ts
+export interface Actor<
+  /** Type for initial state; typically the constructor input */
+  STATE,
+  /** Type for messages enqueued on the mailbox. */
+  MESSAGE extends AnyValue,
+  /** Type for responses to messages that are not explicitly sent as messages themselves. */
+  RESPONSE extends AnyValue,
+> supports ByteEncoding<STATE> {
+  public messageCodec: ByteCodec<MESSAGE>;
+  public responseCodec: ByteCodec<RESPONSE>;
+
+  /**
+   * Introduces the actor to its mailbox which code in the isolated runtime
+   * may enqueue as messages are received via IPC, TCP, named pipe, mmap, etc.
+   */
+  public useMailbox(mailbox: Mailbox<MESSAGE, RESPONSE>): Void;
+
+  /**
+   * Called in the isolated runtime to start the actor's main loop which typically
+   * involves taking entries from the mailbox, and processing them, until both the
+   * mailbox is empty and they have been closed.
+   */
+  public run();
+}
+```
+
+Mailbox defines a store of messages send to an [Actor].
+
+```ts
+@connected
+export class Mailbox<MESSAGE extends AnyValue, RESPONSE extends AnyValue> {
+  public popBlocking(): Promise<MailboxEntry<MESSAGE, RESPONSE>>;
+
+  public pop(): MailboxEntry<MESSAGE, RESPONSE>?;
+
+  public isEmptyAndClosed(): Boolean;
+
+  public isClosed(): Boolean;
+
+  /** Switches the mailbox to a mode where nothing new can be enqueued. */
+  public close(): Void;
+
+  @connected
+  public static new<MESSAGE extends AnyValue, RESPONSE extends AnyValue>():
+    MailboxAndInbox<MESSAGE extends AnyValue, RESPONSE extends AnyValue>;
+}
+```
+
+MailboxEntry bundles enough info for an [Actor] to respond to a message.
+
+```ts
+export class MailboxEntry<MESSAGE extends AnyValue, RESPONSE extends AnyValue>(
+  public message: MESSAGE,
+  public responsePromiseBuilder: PromiseBuilder<RESPONSE>,
+) {}
+```
+
+MailboxAndInbox pairs together a mailbox with the inbox which allows adding
+to its end.  The isolated runtime support code that starts an actor creates one
+and keeps the inbox for itself while providing the mailbox to the newly created,
+but not yet run, actor instance.
+
+```ts
+export class MailboxAndInbox<MESSAGE extends AnyValue, RESPONSE extends AnyValue>(
+  public mailbox: Mailbox<MESSAGE, RESPONSE>,
+  public inbox: Inbox<MESSAGE, RESPONSE>,
+) {}
+
+export @fun interface Inbox<MESSAGE extends AnyValue, RESPONSE extends AnyValue>(
+  MailboxEntry<MESSAGE, RESPONSE>
+): Void;
+```
+
+### Using an isolated actor step by step
+
+These are the steps that a developer would go to to use an actor
+to handle some part of a complex computation.
+
+Let's imagine that a library wants to provide a facility for processing
+large data files of a particular format, and this process might fail
+(memory requirements are hard to predict).
+
+TODO: render this list as a sequence diagram
+
+
 ## Rationale
 
 
