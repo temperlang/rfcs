@@ -297,7 +297,20 @@ Generic operations that do `==` or `<` or stringification might change but proba
 
 ## Implementation
 
-TODO: Static checks on supports clauses.  Generate suport classes.  Changing optionality to allow for either `null` passing or auto-forwarding of supporters.
+This requires changes to a number of parts of the compiler:
+
+1. Allow `supports` clause syntax but in a way that's just ignored
+1. Add interfaces to std/core for common operations that types can support: Equivalence, Comparison, Stringification
+1. Add `supports` clauses to existing types in std/core which are ignored.
+1. Change type declaration processing to store supports clauses in both class/interface types and type formal declarations
+1. Add syntax for `input supports T`, supports clauses on function/method inputs and make sure those supports clauses are available as metadata.
+1. Add static checks for supports clause requirements: a type has to have static methods corresponding to supported interface methods.
+   Test conflicting supports clauses like two supported types require the same method name.  (If this conflict proves a problem we could introduce
+   a way of allowing static methods to coexist by marking them with the interface type's method they support instead of relying solely on a naming convention.)
+1. Add class generation for supporter classes based on supports clauses and make sure there's metadata linking a class/interface declaration with a `supports` clause to its supporter classes.
+1. Change optional input processing in calls to distinguish between call inputs that are optional and missing because they have a default expression (`null` substituted) and ones that require auto-wiring of a supporting helper.  Do auto-wiring by constructing an expression that reuses a supporter in scope or falls back to fetching the type actual's appropriate supporter instance or that falls back to issuing an error message explaining why neither strategy works.
+1. Get rid of redundant super types like interface Equatable.
+1. Publish a change note about breaking changes and fixup existing libraries.
 
 ## Testing and examples
 
@@ -313,14 +326,23 @@ TODO: A new section on supports clauses and pointers to it from existing class/i
 
 ## Effect on Backends
 
-TODO: Low backend requirements since it lowers to just classes and interfaces that we already have translation paths for.
+This proposal has low backend requirements since it lowers to just classes and interfaces that we already have translation paths for.
+Some existing connection code, especially Listed and Mapped support, might break and need spot fixing.
 
 ## Open Issues
 
+### Meta keyword or no meta keyword
+
 Do we even need to mark interfaces used in supports clauses with a `meta` keyword or should we just allow any interface type in a supports clause?
+
+### Parameterized supporter accessors
 
 Can we have the `static supporter` method take supporters for type parameters that have support requirements and auto-wire those too?
 See *Supporters and intersection types* above for one way: a supporter method per combination of delegate supporters.
+
+TODO: is this already written in based on spoken notes above?
+
+### Require named intersections
 
 Do we need to be able to give names to groups of meta interfaces?
 `meta interface EquivalenceAndToString<T> extends Equivalence<T> & ToString<T>`
