@@ -1,5 +1,3 @@
-(Based on the template for Golang's [design doc TEMPLATE.md](https://github.com/golang/proposal/blob/master/design/TEMPLATE.md), part of [Golang's change proposal process](https://github.com/golang/proposal/blob/master/README.md))
-
 # Proposal: Object spread and `@data`
 
 Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
@@ -44,7 +42,7 @@ Each rule names its tests: settle cases in the compiler's
   written, the rest read from `old` by name. *Tests:* "a spread copies the
   properties it doesn't give"; spreads.
 - **S2. Order.** `old` is evaluated once, before `e1`, then `e2`.
-  *Tests:* spreads.
+  *Tests:* spreads.  (MVS: I.e. order of evaluation of expressions is left to right, and as-if pun expansion has been done)
 - **S3. Construction.** The class's constructor runs, so its checks apply.
   The copy is shallow:
 
@@ -57,10 +55,10 @@ Each rule names its tests: settle cases in the compiler's
   value whose type is a `@data` class; that class is built. Anything else
   is an error. *Tests:* "spreads report what they can't copy", "a spread
   names its class only as old's", "a spread of a value whose type is
-  unknown reports only why".
+  unknown reports only why". (MVS: Agree, we can punt on combined spreads for now and hash them out if there's a use case for them)
 - **S5. Types.** The result is checked against the type wanted as the
   written-out literal would be, with the same messages. *Tests:* "a spread
-  that doesn't fit the type wanted reports as its literal does".
+  that doesn't fit the type wanted reports as its literal does".  (MVS: I.e. no spread of the `class` pseudo property)
 - **S6. `orelse` in properties.** Any property's value may use `orelse`,
   not just the first one's:
 
@@ -102,6 +100,8 @@ Each broken rule is an error naming it:
   public y: Int = 0; // error: @data class Box may declare only its constructor's properties and methods, not property y
 }
 ```
+
+MVS: Inside a type's definition, are `private` proprties available to spread?
 
 ## Implementation notes
 
@@ -178,6 +178,64 @@ Worked out while building it, on the `object-spread` branch.
 - A parse comparison with main over 1,939 Temper files: only former
   parse errors changed.
 - Surveyed libraries' generated code compared before and after.
+
+### Order of Operations
+
+Using ++ to test that properties are done in order.
+
+```ts
+class C(
+  public a: Int32,
+  public b: Int32,
+  public c: Int32,
+  public d: Int32,
+  public e: Int32,
+) {
+  public toString(): String { "C(${a}, ${b}, ${c}, ${d}, ${e})" }
+}
+
+do {
+  let oneTwoThreeFourFive = new C(1, 2, 3, 4, 5);
+  let j = 10;
+  let spreadAndOutOfOrderProps = {
+    ...oneTwoThreeFourFive,
+    e: j++,
+    d: j++,
+    c: j++,
+  };
+  console.log("${spreadOutOfOrderProps}");
+  //!logs "C(1, 2, 12, 11, 10)"
+}
+```
+
+### Private and Getter
+
+A constructor input is assigned to a private property but exposed via a getter.
+
+The public interface is what we spread.
+
+```ts
+class D {
+  private x_: String;
+  public y: String;
+
+  public constructor(x: String, y: String) {
+    this.x_ = x; this.y = y;
+  }
+
+  public get x(): String { x_ }
+
+  public toString(): String { "D(x=${x}, y=${y})" }
+}
+
+do {
+  let ab = new D("a", "b");
+  let cb = { ...ab, x: "c" };
+  console.log("${cb}");
+  //!logs "D(x=c, y=b)"
+}
+```
+
 
 ## Documentation
 
