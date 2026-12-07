@@ -40,8 +40,8 @@ Each rule names its tests: settle cases in the compiler's
 - **S1. Meaning.** `{ ...old, a: e1, b: e2 }` is the object literal of
   `old`'s class that gives every constructor parameter: `a` and `b` as
   written, the rest read from `old` by name, as the written-out literal
-  would read them. So a private property spreads only where that literal
-  could read it: inside its class, from any instance. *Tests:* "a spread
+  would read them. A `@data` class's properties are all public (S7), so
+  a spread never needs a private one. *Tests:* "a spread
   copies the properties it doesn't give"; spreads.
 - **S2. Order.** Left to right, as if the spread were written out: `old`
   is evaluated once, before `e1`, then `e2`, whatever the constructor's
@@ -56,7 +56,8 @@ Each rule names its tests: settle cases in the compiler's
   *Tests:* spreads.
 - **S4. Which spreads.** For now: exactly one spread, written first, of a
   value whose type is a `@data` class; that class is built, so a spread
-  never names a `class:` of its own. Anything else is an error. *Tests:*
+  may name `class:` only as `old`'s own class. Anything else is an
+  error. *Tests:*
   "spreads report what they can't copy", "a spread names its class only
   as old's", "a spread of a value whose type is unknown reports only
   why".
@@ -75,8 +76,9 @@ Each rule names its tests: settle cases in the compiler's
 
 ### `@data`
 
-- **S7. Properties.** Each constructor parameter is a property, public by
-  default. There are no other properties. *Tests:* "@data classes keep to
+- **S7. Properties.** Each constructor parameter is a property, public
+  whether or not it says so; `private` or `protected` is an error. There
+  are no other properties. *Tests:* "@data classes keep to
   their rules", "@data properties are public by default".
 - **S8. Construction.** No custom constructor. A `@data` object
   round-trips: constructing it from its own properties gives the same
