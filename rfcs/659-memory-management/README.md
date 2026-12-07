@@ -1627,6 +1627,47 @@ A released builder may still be referenced, but it points to nothing, so
 storing it by mistake can't make a cycle.  That's why a release rule is
 enough, without proving that the builder never escapes.
 
+### OCaml style non-generics just work
+
+There should be no problems found in these concrete records even though they
+extend interfaces but have no forbids clauses.
+
+```ts
+export interface I {
+  toString(): String;
+}
+
+export class Colour(
+  public name: String?,
+  public red: Int32,
+  public green: Int32,
+  public blue: Int32,
+) extends I {
+  public toString(): String { name ?? "Colour(${red}, ${green}, ${blue})" }
+}
+
+export class Poodle(
+  public name: String,
+  public colour: Colour,
+) extends I {
+  public toString(): String { "Ma chérie ${name} est une belle chienne ${colour}." }
+}
+
+export class PoodlePlex(
+  public poodles: List<Poodle>,
+  public colour: Colour,
+) extends I {
+  public toString(): String {
+    """
+    "The ${colour} building is home to many poodles, among them:
+    : for (let poodle of poodles) {
+      "- ${poodle}
+    : }
+  }
+}
+```
+
+
 ## Documentation
 
 ### New reference topic: Temper memory model
@@ -1977,6 +2018,10 @@ when propagating across the has-a edge for that property.
 
 ### a `forbids var` variant
 
+Decision: Punting for now.
+
+----
+
 Should `forbids` clauses be able to separately forbid any pointing-to
 vs. pointing to via non-early reference?
 
@@ -1995,6 +2040,10 @@ open interfaces, so the plain clause seems enough for now.
 
 ### Open interfaces as type arguments
 
+Decision: Prefer `@fun interface`s that can carry forbids metadata.
+
+----
+
 By the forbids constraint checker as described, `Box<fn (): Void>` fails
 when `Box<T forbids Box<T>>`: some other implementation of the open
 interface `fn (): Void` could point to a `Box`.  That makes function types,
@@ -2004,6 +2053,10 @@ types with `forbids` clauses.
 Are `forbids` clauses on `@fun interface`s sufficient to address this?
 
 ### Generators, `async` and promises
+
+Decision: This is a good idea but out of scope for this RFC.
+
+----
 
 A suspended generator holds its frame, which acts like a closure record,
 and callbacks registered on a `PromiseBuilder` can point back to whatever
@@ -2018,6 +2071,17 @@ memory leaks, optimistically assumign all coros progress towards completion
 or close.
 
 ### Code the host supplies
+
+Decision: Documentation for connected classes that have no default
+implementation is sufficient to outline requirements.  Recommendation for
+backend authors should include the below:
+
+> If your target runtime does not support
+> scanning GCs, i.e. if you rely on cycle checking, pay careful attention
+> to std/core connected clases's descriptions of what points to them to avoid
+> uncollectable cycles.  Valgrind early, valgrind often!
+
+----
 
 The checker can't see inside `@connected` classes, or host implementations
 of Temper interfaces like a clock, a source of randomness, or a session
