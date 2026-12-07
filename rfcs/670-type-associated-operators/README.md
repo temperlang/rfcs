@@ -283,14 +283,17 @@ Adding one at the end keeps existing names; inserting one before others shifts t
 
 ## Rationale
 
-TODO: why this is better than alternatives.
-RTTI won't work.  Many languages don't make important distinctions at runtime (int vs boolean examples above), and/or erase type parameters, or there's no instance to check the RTTI of (see unpackign example above).
+Going back to the `[0, 1]` vs `[false, true]` motivating example above, any solution to this problem needs to either allow runtime checks to distinguish `0` from `false` or make the distinction at compile time.
+
+Temper tried a "boxed" values approach where the int 1 is notionally a value that contains the representation of 1, and a type tag indicating it's an int, not a boolean.  That proved a huge barrier to accepting values from host code, and to connecting functions.  If a target language function needs to call into Temper code, it needs to either box things, or the Temper function it boxes needs to box things.  But inputs that need boxing can nest.  It might be obvious whether an int is boxed, but if that int is deep in a list of lists of structs, it's not.
+
+This compile-time approach is readily translated since it lowers to things we already know how to translate, has no additional runtime cost, and is not a barrier to connections.
 
 ## Compatibility
 
-TODO: Will require changes to std and core which might break existing code.
+This approach will require changes to std and core which might break existing code.  Those changes will mostly be caught by compiler messages, so it will largely be a matter of making manual changes to std and core to add interfaces for comparison, equality, and stringification, the major ones, and then getting rid of super types like Equatable.
 
-TODO: Generic operations that do `==` or `<` or stringification might change but probably not a source of frequent breakage.
+Generic operations that do `==` or `<` or stringification might change but probably not a source of frequent breakage.  Once operations like List joining are rephrased in terms of interfaces, auto-wiring should handle most pre-existing uses automatically.
 
 ## Implementation
 
