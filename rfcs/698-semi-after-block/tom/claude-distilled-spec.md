@@ -369,8 +369,9 @@ must-use mark could take it inverted (see "Future work").
 - **`temper fmt` for R11:** a `when` body isn't an ordinary list, so
   fmt lays it out by the arms the grammar groups, not by its commas:
   one arm per line, alternatives together on their arm's line (`1, 2,
-  3 -> "few",`), wrapping under the arm's start only when too long; an
-  arm list never hugs onto one line. Ordinary lists, including a
+  3 -> "few",`), or, where written over lines, continuing indented
+  under the arm's start (fmt has no line width); an arm list never
+  hugs onto one line. Ordinary lists, including a
   future `[a -> b, c -> d]`, keep their usual layouts. fmt's `when`
   cases move to commas.
 - **R11's parse:** in the operator precedence parser, `->` moves from
