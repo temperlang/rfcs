@@ -301,3 +301,4 @@ Core needs:
 - How actors translated to different languages (JS and Rust-built WASM)
   agree on encodings.
 
+TODO: incorporate https://bsky.app/profile/bobbby.online/post/3n3xwbw6mgc2x

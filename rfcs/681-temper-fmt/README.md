@@ -3,9 +3,9 @@
 Author(s): Tom P., written by Claude Code (Claude Opus 5.5) with manual edits
 and review.
 
-Last updated: 2026-12-03
+Last updated: 2026-12-09
 
-Status: Ready for review
+Status: Implemented
 
 Discussion at https://github.com/temperlang/temper/issues/681.
 Implemented in [#692](https://github.com/temperlang/temper/pull/692).
