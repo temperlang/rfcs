@@ -2,7 +2,7 @@
 
 Author(s): Mike S.
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 Status: Draft
 
@@ -13,7 +13,7 @@ Discussion at https://github.com/temperlang/temper/issues/670
 Temper needs static dispatch for type dependent operations that can propagate through generics.
 
 On Perl 5 and PHP, there is no clear distinction between ints and booleans.
-But we need some generic operations like stringification to have consistent semantics.
+But we need some generic operations like formatting to have consistent semantics.
 
 ```ts
 let someInts = [0, 1];
@@ -26,7 +26,7 @@ console.log("someInts=${ someInts }, someBools=${ someBools }");
 
 On some target languages, it's not even obvious that `"1"` is distinct from 1 or true.
 
-Allowing a generic operation like list stringification to depend on the statically known list element type would be good.
+Allowing a generic operation like list formatting to depend on the statically known list element type would be good.
 
 This proposal outlines an approach to trait-like dispatch of
 operations that lowers to things we already know how to translate,
@@ -41,12 +41,12 @@ at runtime; the decision is made at compile time based on type information,
 possibly including the actual types of type parameters.
 
 Trait-based dispatch gets complicated when it happens from a generic function.
-For example, a generic list stringification function has a type parameter
-for the list element type, but stringifying boolean elements requires dispatching differently than stringifying integer elements even if both are represented as words.
+For example, a generic list formatting function has a type parameter
+for the list element type, but formatting boolean elements requires dispatching differently than formatting integer elements even if both are represented as words.
 
-Typically, that kind of dispatch based on an type parameters actual type binding requires *monomorphization*: making a copy of each generic function for each actual type parameterization in the program.  For example, if there were calls to stringify an int list and a boolean list in the program, the compiler generates instructions separately for two instantiations of the list stringification function.  One instantiation calls directly into an int stringification function to stringify elements and the other into a boolean stringification function.
+Typically, that kind of dispatch based on an type parameters actual type binding requires *monomorphization*: making a copy of each generic function for each actual type parameterization in the program.  For example, if there were calls to format an int list and a boolean list in the program, the compiler generates instructions separately for two instantiations of the list formatting function.  One instantiation calls directly into an int formatting function to format elements and the other into a boolean formatting function.
 
-This obviates the need for a virtual table associated with values: since the correct version of the function that knows the element types are ints directly calls int stringification, the int values do not need to point to a table that relates the abstract stringification operation to the int stringification function.
+This obviates the need for a virtual table associated with values: since the correct version of the function that knows the element types are ints directly calls int formatting, the int values do not need to point to a table that relates the abstract formatting operation to the int formatting function.
 
 Monomorphization has downsides though: it can lead to large code sizes.  And some Temper targets (cough JavaScript) are shipped as source over the web so translated code size needs to be kept small.
 
@@ -54,34 +54,72 @@ There's another way to do trait-based dispatch though: reifying the groups of ge
 
 ----
 
-Another nice property of traits is that they allow for well-typed, contingent behaviour.  For example, Java's approach to list stringification assumes that all values support stringification, but with Rust traits, you can specify that a List (Rust vector) is stringifiable when its element type is stringifiable.
+Another nice property of traits is that they allow for well-typed, contingent behaviour.  For example, Java's approach to list formatting assumes that all values support formatting, but with Rust traits, you can specify that a List (Rust vector) is formattable when its element type is formattable.
 
 Java's `java.lang.Object` type supports a few blessed generic operations: stringifying, equivalence testing, hashing, and async locking/signalling.  It does not support blessing an additional generic operation like comparison meaning there's no way to write a generic list comparison operator in Java that doesn't do potentially unsafe casts at runtime (to java.util.Comparable) or take another reifying input (java.util.Comparator).
 
 Temper needs to allow for flexible type connections, which is much easier when most types do not inherit type requirements from a catchall abstract super-type like `java.lang.Object`.
 
 Temper has extension functions and operations, functions that can be used as if they were methods but which are not defined by the type's author as part of the type.
-This means you can define a function like `List.toString` separately from the List class and outside the scope of its `<T>` type parameter with a type parameter that has additional bounds.
+This means you can define a function like `List.toString` separately from the List class and outside the scope of its `<T>` type parameter.
 
 ```ts
-@operation("toString")
-let listToString<T supports Stringification<T>>(
+@extension("toString")
+let formatList<T>(
   ls: List<T>,
-  // elementStringifier reifies the element trait
-  elementStringifier: Stringification<T> supports T,
+  // elementFormatter reifies Formatting for the element type
+  elementFormatter: Formatting<T> supports T,
 ): String {
   ...
 }
 ```
 
-It is a goal of this proposal to allow generic operations that benefit from trait-like dispatch and well-typed contingent behaviour via extensions.
+It is a goal of this proposal to allow generic operations that benefit from trait-like dispatch and well-typed contingent behaviour.
+
+----
+
+Scala's implicits, `given` instances and `using` parameters in Scala 3, are the closest prior art, and this proposal borrows their shape.
+
+```scala
+// Scala 3
+given Ordering[Int] = ...
+given listOrdering[T](using el: Ordering[T]): Ordering[List[T]] = ...
+
+def minimum[T](items: List[T])(using cmp: Ordering[T]): T = ...
+
+minimum(List(List(1), List(0, 2)))  // the compiler passes listOrdering(using <Ordering[Int]>)
+```
+
+| Scala 3                                    | This proposal                                   |
+|--------------------------------------------|-------------------------------------------------|
+| type class, e.g. `Ordering[T]`             | meta interface, e.g. `Comparing<T>`             |
+| `given` instance                           | supporter accessor without inputs               |
+| `given` with `using` parameters            | supporter accessor with reifying inputs, for contingent support |
+| `using` parameter                          | reifying input                                  |
+| implicit scope: companions of the type class and of the types involved | accessors on the supported type or the meta interface |
+| context bound `[T: Ordering]`              | none; see *Shorthand for reifying inputs on type parameters* |
+
+The differences are deliberate restrictions:
+
+- **Fewer places to look.**
+  Scala also finds givens in lexical scope and through imports, so importing a given can change what a distant call receives.
+  Here, a call gets a reifying input in scope or an accessor in one of two declarations it already depends on.
+- **No overlap.**
+  Scala ranks competing givens by specificity and priority.
+  Here, overlapping accessors are an error where they're declared.
+- **Only supporters.**
+  Scala 2's implicits also did implicit conversions, which made code hard to read.
+  Here, the only thing filled in is a reifying input, with a supporter.
+- **Ordinary inputs.**
+  `using` parameters are a separate parameter list.
+  Reifying inputs are ordinary inputs in the signature, so Temper signatures correspond directly to translated ones, where hosts pass supporters like any other argument.
 
 
 ## Proposal
 
 Allow declaring a kind of type dependent operation independent of any instance.
 
-Here, we define three type-dependent operations: equivalence predicates, stringification, and getting an external identifier for the type.
+Here, we define three type-dependent operations: equivalence predicates, formatting, and unpacking a value from bytes.
 The first two take instances; the dispatch is not dependent on instances, but the result is.
 The third one is type-dependent and does not depend on an instance.  Instance-agnostic operations are useful when creating instances; you shouldn't need to have an instance of a type on hand to perform an operation that deserializes an instance from bytes received over the wire.
 
@@ -94,17 +132,72 @@ interface Formatting<T> { formatTo(a: T, out: StringBuilder): Void  }
 interface ByteUnpacking<T> { unpackFromBytes(blobSlice: BlobSlice): T throws Bubble }
 ```
 
-A "meta" interface is just an interface that is meant for use in `supports` clauses.
+This proposal uses these terms:
 
-Allow a type definition to declare that it supports an operation using an infix `supports` word that syntactically is similar to `extends`.
+- A *meta interface* is just an interface that is meant for use in `supports` clauses, like `Formatting<T>`.
+  It is named with a gerund (see *Supported interfaces in core/std*).
+- A *supporter* is a value that implements a meta interface for a type: a `Formatting<C>` is a supporter of *Formatting* for `C`.
+- A *supporter accessor* is a `@supporter` static that returns a supporter, possibly contingent on supporters for other types.
+- A *reifying input* is a function input like `fmt: Formatting<T> supports T` that the compiler fills in with a supporter when a call leaves it out.
+- *Resolution* is how the compiler, given a *needed type* like `Formatting<List<Int32>>`, builds an expression that produces a supporter of that type, from reifying inputs in scope and supporter accessors.
+- A type *supports* a meta interface when resolution can find a supporter for it.
+
+### Supporter accessors
+
+A *supporter accessor* is a static method decorated with `@supporter`.
+Its return type is a meta interface applied to the type that declares it.
+It may have its own type parameters, the way an extension function does, and its only inputs are reifying inputs (below), so it can say "this type supports this operation whenever these other types support these operations."
 
 ```ts
-class C supports Equating<C> & Formatting<C> & ByteUnpacking<T> {
-  ...
+export class List<T> { ... }
+
+// In List's declaration
+@supporter
+public static formatting<E>(el: Formatting<E> supports E): Formatting<List<E>> {
+  new ListFormattingSupport<E>(el)
+}
+
+// Not exported: the accessor's return type names only the interface.
+class ListFormattingSupport<E>(private el: Formatting<E>) extends Formatting<List<E>> {
+  public formatTo(ls: List<E>, out: StringBuilder): Void {
+    out.append("[");
+    var sawOne = false;
+    for (let x of ls) {
+      if (sawOne) { out.append(", ") } else { sawOne = true }
+      el.formatTo(x, out);
+    }
+    out.append("]");
+  }
 }
 ```
 
-Add checks that a type definition does support it by having a `static` corresponding to each method in the meta interface.
+That declares that `List<E>` supports `Formatting` contingent on `E` supporting it.
+`List<List<Boolean>>` is then formattable because `List<Boolean>` is, because `Boolean` is.
+
+The implementation class need not be exported; callers only ever see `Formatting<List<E>>`.
+
+By convention, at least in std/core, a class that implements a meta interface for a type is named for the type and the interface with a *Support* suffix: `ListFormattingSupport` implements `Formatting<List<E>>`.
+The class synthesized for a `supports` clause, which implements all the clause's interfaces, is named for the type alone: `CSupport`.
+
+This List code, and `formatList` below, are illustrations of the mechanism, not the std/core design.
+How core and std give *List* and other generic types contingent support for *Formatting* and the other core meta interfaces will be settled as part of the implementation.
+
+The compiler checks each `@supporter` declaration:
+
+1. Every input is a reifying input, so the compiler can always construct a call.
+2. Every type parameter of the accessor appears in its return type, so matching the return type against a needed type determines them all.
+3. The return type is `I<D<…>>` where `I` is an interface and `D` is the declaring type.
+   (Or, for accessors declared on the interface itself, see *Where accessors live*.)
+4. Each input's supported type is a proper subterm of the return type's supported type: `E` within `List<E>`.
+   This guarantees that resolution terminates.
+
+The accessor's name doesn't matter for resolution; only its `@supporter` decoration and its return type do.
+The name matters to host code that calls it (see *Host callers*).
+
+### Shorthand: `supports` clauses on types without type parameters
+
+For a type with no type parameters, writing an accessor and an implementation class is boilerplate.
+A type definition may instead declare that it supports a meta interface using an infix `supports` word that syntactically is similar to `extends`.
 
 ```ts
 class C supports Equating<C> & Formatting<C> & ByteUnpacking<C> {
@@ -114,53 +207,84 @@ class C supports Equating<C> & Formatting<C> & ByteUnpacking<C> {
 }
 ```
 
-When that check unpasses, the compiler can auto-create a support shim that `extends` the interfaces, and allow retrieving a supporter via a synthesized static method.
+The compiler checks that the type has a `static` corresponding to each method of the meta interface that has no default body.
+When that check passes, it synthesizes one supporter accessor per meta interface, named by lower-casing the interface name's first letter, backed by one hidden class, named with the *Support* suffix, that delegates to the statics.
 
 ```ts
 class C supports Equating<C> & Formatting<C> & ByteUnpacking<C> {
   ...
 
-  // Synthesized method
-  public static supporter(): CSupporter { new CSupporter() }
+  // Synthesized accessors
+  @supporter public static equating(): Equating<C> { CSupport.instance }
+  @supporter public static formatting(): Formatting<C> { CSupport.instance }
+  @supporter public static byteUnpacking(): ByteUnpacking<C> { CSupport.instance }
 }
 
-// Synthesized class delegates to static methods
-class CSupporter extends Equating<C> & Formatting<C> & ByteUnpacking<C> {
-  public equals(a: C, b: C): Boolean { C.equals(a, b) }
+// Synthesized class delegates to static methods; not exported.
+class CSupport extends Equating<C> & Formatting<C> & ByteUnpacking<C> {
+  public equal(a: C, b: C): Boolean { C.equal(a, b) }
   public formatTo(a: C, out: StringBuilder): Void { C.formatTo(a, out) }
   public unpackFromBytes(blobSlice: BlobSlice): C throws Bubble { C.unpackFromBytes(blobSlice) }
+  public static instance = new CSupport();
 }
 ```
 
-Once there's a way to retrieve a supporter instance, we can allow extension functions to support generic behaviour.
+If one interface in the clause extends another, as `Comparing` extends `Equating`, listing both is redundant: the `Comparing` accessor already satisfies needs for `Equating`.
+The compiler warns and synthesizes only the more specific accessor, so the two don't overlap (see *Overlap*).
+
+The shorthand is an error on a type with type parameters.
+A generic type's support is generally contingent on its type arguments, which only an explicit accessor can say.
+
+### Reifying inputs
+
+A function input can declare that it reifies an operation for a type.
+This example extension is an alternative to the `List.formatting` accessor above, to show a reifying input; with the accessor, `"${ls}"` would not need it (see *Operators*).
 
 ```ts
 @extension("toString")
-let stringifyList<T supports Formatting<T>>(
+let formatList<T>(
   ls: List<T>,
   elementFormatter: Formatting<T> supports T,
 ): String {
   let sb = new StringBuilder();
-  var sawOne = false;
-
   sb.append("[");
+  var sawOne = false;
   for (let el of ls) {
-    if (sawOne) {
-      sb.append(", ");
-    } else {
-      sawOne = true;
-    }
+    if (sawOne) { sb.append(", ") } else { sawOne = true }
     elementFormatter.formatTo(el, sb);
   }
   sb.append("]");
-
   sb.toString()
 }
 ```
 
-The noteworthy piece here is that the type parameter `<T>` is declared as supporting `Formatting<T>`, and the `elementFormatter` of that supported type also declares that it `supports T`, effectively reifying the supported operations of its type bindings.
+`elementFormatter: Formatting<T> supports T` says that `elementFormatter` reifies `Formatting` for `T`.
+Callers may pass it explicitly.
+If they don't, the compiler fills it in; see *Filling in reifying inputs*.
 
 Inputs that reify supporters in this way are optional as far as the typer is concerned because we will fill them in later.  Real optional arguments need to be nullable, but these do not.
+
+Each reifying input reifies one meta interface.
+A function that needs two operations on `T` takes two inputs:
+
+```ts
+let dedupeAndFormat<T>(
+  items: List<T>,
+  hsh: Hashing<T> supports T,
+  eq: Equating<T> supports T,
+  fmt: Formatting<T> supports T,
+): String { ... }
+```
+
+That avoids needing a type for "a value that implements both `Hashing<T>` and `Equating<T>`."
+Most nominal type systems don't have one: Java has intersection types internally in its type inference engine, and allows them as type variable bounds, but there's no class or interface type for an input that says "both".
+
+Type parameters do not themselves have `supports` clauses.
+A reifying input for `T` already constrains which types `T` may bind to in calls that leave the input out, so a clause on `T` would be redundant.
+In particular, a class's type parameters can't require support: `class Box<A supports Formatting<A>>` would force every `Box` to have formattable contents even when it's only compared, and would leave the instance methods of `Box` no supporter to use.
+A class that needs an operation on its type parameter for its whole lifetime, like a sorted set's `Comparing<T>` supporter, takes it as an ordinary constructor input.
+
+### Filling in reifying inputs
 
 Here's a call to that extension, and how it gets rewritten.  Assume that `Int32 supports Formatting<Int32>` in the usual way.
 
@@ -176,110 +300,155 @@ console.log(ls.toString());
 // extensions to directly point to the extension.
 
 let ls: List<Int32> = [1, 2, 3];
-console.log(stringifyList<Int32>(ls));
+console.log(formatList<Int32>(ls));
 
 //// After adding optional/implied parameters
 
 // We still need to fill in the missing parameters.
-// For real optional parameters, we fill in `null` but for supporting params,
-// we wire in the supporter.
-console.log(stringifyList<Int32>(ls, Int32.supporter()));
+// For real optional parameters, we fill in `null` but for reifying inputs,
+// we wire in a supporter.
+console.log(formatList<Int32>(ls, Int32.formatting()));
 ```
 
-If the supported type parameter binds to a concrete type, like *Int32*, we just
-get the supporter from the type.
+In general, for a call to a function whose reifying input `p: I<A> supports A` was left out, substitute the call's type arguments into `I<A>` to get the *needed type*, `I<G>`, and resolve it:
 
-If it's a reference to a type parameter, there needs to be an input in scope
-that reifies the type parameter so we can just pass it through.
-Below, we have one function with a type parameter that supports some `Foo` meta interface
-and another that it calls into.  Because `<U>` in the delegating call binds to `<T>`, and `y supports U` and in the scope where we need an input for `y` we have `x supports T`, we can just pass `x` as the input for `y`.
+1. **In scope.**
+   If exactly one reifying input in scope has type `I<G>`, use it.
+   Otherwise, if exactly one has a sub-type of `I<G>`, as `cmp: Comparing<T> supports T` is for a need for `Equating<T>`, use it.
+   If more than one does, it's an error: the call is ambiguous.
+   The author can always resolve the ambiguity by passing the input explicitly, as with any reifying input.
+   This comes first so that a supporter passed explicitly, like a custom `Formatting<C>`, flows through to the calls beneath it.
+2. **Type parameters.**
+   Otherwise, if `G` is a type parameter, it's an error: there is nothing to look up statics on.
+   The message suggests adding an input `…: I<G> supports G`.
+3. **Accessors.**
+   Otherwise `G` is `D<G1, …, Gn>` for some type definition `D`.
+   Collect the `@supporter` accessors that live in `D` or in `I` (see *Where accessors live*) and match each one's return type against `I<G>`.
+   An accessor whose return type is a subtype of `I<G>` also matches, so an accessor returning `Comparing<D>` satisfies a need for `Equating<D>`.
+   Matching binds the accessor's type parameters.
+   - If none match, it's an error: `D<…>` does not support `I`.
+   - If one matches, the result is a call to it, with type arguments from the match, and each of its reifying inputs filled in by resolving its needed type the same way, recursively.
+     If any of those fails, the error names the accessor and the input that couldn't be filled.
+   - Overlapping accessors are an error at declaration time (see *Overlap*), so more than one can't match.
+
+Because accessors' inputs are always reifying inputs, and their supported types shrink with each step, this always terminates, and it never needs to backtrack.
+
+Here are some cases.
+
+A type parameter bound to a type parameter passes through the reifying input in scope.
+Below, `<U>` in the delegating call binds to `<T>`, and `y: Foo<U> supports U` so the call needs `Foo<T>`, and `x: Foo<T> supports T` is in scope.
 
 ```ts
-let delegates<T supports Foo>(t: T, x: Foo supports T): Void {
+let delegates<T>(t: T, x: Foo<T> supports T): Void {
   delegatedTo(t);  // with inserted parameters, is delegatedTo<T>(t, x)
 }
 
-let delegatedTo<U supports Foo>(u: U, y: Foo supports U): Void {
+let delegatedTo<U>(u: U, y: Foo<U> supports U): Void {
   // uses u with y
 }
 ```
 
-### Nesting supports requirements
-
-Some use cases might require supporters to delegate to other supporters.
-For example, an unpacker might depend on the type unpacked, and might
-delegate unpacking a field whose type depends on a generic parameter to an
-unpacker for that type.
+A generic type wraps the one in scope.
 
 ```ts
-interface Unpacker<T> {
-  unpackFromBytes(offsetBefore: Int32, blob: Blob): UnpackedAndOffsetAfter<T>;
+export class Box<A>(public contents: A) {
+  @supporter
+  public static formatting<B>(inner: Formatting<B> supports B): Formatting<Box<B>> {
+    new BoxFormattingSupport<B>(inner)
+  }
+}
+
+export let f<T>(x: Box<T>, fmt: Formatting<Box<T>> supports Box<T>): Void { ... }
+
+export let g<U>(box: Box<U>, ufmt: Formatting<U> supports U): Void {
+  f(box);
 }
 ```
 
-Unpacking a List might require unpacking elements, so a supporter for a `List<Foo>` might benefit from being passed a supporter for `Foo`.
+- Type inference makes the call `f<U>(box)`, so the needed type is `Formatting<Box<U>>`.
+- Nothing in scope has that type, and `Box<U>` is not a type parameter.
+- `Box.formatting<B>` returns `Formatting<Box<B>>`, which matches with `B = U`.
+  Its input `inner` needs `Formatting<U>`.
+  - `ufmt` in scope has exactly that type.
+- The call becomes `f<U>(box, Box.formatting<U>(ufmt))`.
 
-Here's a type with two type parameters, each with its own supports clause.
+Nested contingent support nests calls: a `List<List<Int32>>` gets `List.formatting<List<Int32>>(List.formatting<Int32>(Int32.formatting()))`.
+
+### Where accessors live
+
+A supporter accessor for `I<D<…>>` may be declared in exactly two places:
+
+- in the definition of `D`, the supported type, or
+- in the definition of `I`, the meta interface.
+
+This is Rust's orphan rule for trait implementations.
+It means resolution only looks in two places, both of which the code that mentions `I<D<…>>` must already depend on, so adding a library can't change which supporter a distant module gets.
+
+Accessors on the interface are for supported types that can't have statics, or whose definitions we'd rather not touch: nullable types, function types, and connected host types.
 
 ```ts
-class C<T supports Formatting<T>, U supports Comparison<U>>
-    supports Formatting<C<T, U>> & Comparison<C<T, U>> {
-  public t: T; // Stringifying a C stringifies its t
-  public u: U; // Comparing two Cs compares their u's
+export interface Formatting<T> {
+  formatTo(x: T, out: StringBuilder): Void;
+
+  @supporter
+  public static nullable<E>(e: Formatting<E> supports E): Formatting<E?> { ... }
+}
+```
+
+Accessors are not inherited: resolution does not look in `D`'s super-types.
+With invariant generics, an accessor returning `Formatting<C>` doesn't satisfy a need for `Formatting<D>` even when `D extends C`; see *Open Issues*.
+
+### Overlap
+
+Two accessors that resolution would look at for the same needed type overlap if their return types could match a common type.
+
+```ts
+export class List<T> {
+  @supporter public static formatting<E>(el: Formatting<E> supports E): Formatting<List<E>> { ... }
+  @supporter public static formattingBytes(): Formatting<List<Byte>> { ... } // ERROR: overlaps with formatting
+}
+```
+
+Overlap is an error when the second accessor is declared.
+That keeps resolution deterministic and independent of declaration order.
+Choosing the most specific accessor, as overload resolution would, could be added later without breaking anything; see *Open Issues*.
+
+### Operators
+
+`<=>`, `<`, `<=`, `>`, `>=`, `==`, `!=`, and string interpolation work on any type that supports the corresponding meta interface, using the same resolution as reifying inputs.
+
+When an operand's static type `S` has no built-in meaning for the operator, the compiler resolves a needed type and lowers the operator to a call through it:
+
+| Syntax           | Needed type     | Lowering                         |
+|------------------|-----------------|----------------------------------|
+| `a <=> b`        | `Comparing<S>`  | `cmp.compare(a, b)`              |
+| `a < b`, etc.    | `Comparing<S>`  | `cmp.compare(a, b) < 0`, etc.    |
+| `a == b`, `!=`   | `Equating<S>`   | `eq.equal(a, b)`, `!eq.equal(a, b)` |
+| `"${a}"`         | `Formatting<S>` | `fmt.formatTo(a, sb)`            |
+
+So a type that supports `Comparing` gets the comparison operators with no further declarations, and generic code with a reifying input in scope can use them too:
+
+```ts
+export let minimum<T>(items: List<T>, cmp: Comparing<T> supports T): T throws Bubble {
+  ...
+  if (item < minimumSoFar) {  // OK: cmp.compare(item, minimumSoFar) < 0
   ...
 }
 ```
 
-Stringifying a `C` needs a stringifier for whatever `T` binds to, and comparing two `C`s needs a comparator for whatever `U` binds to.
-That's reasonable and straightforward.
+In generic code without one, the error is the one from step 2 above, and suggests adding the input.
+That's where an IDE helps: a quick fix that adds `cmp: Comparing<T> supports T`.
 
-The problem is that no one static supporter method can return a supporter that extends both meta interfaces.
-That supporter has to delegate to supporters for `T` and `U`, so it needs both as inputs.
-But a context that only stringifies may have threaded through a stringifier for `T` and no comparator for `U`, or vice versa.
+When resolution finds an accessor that the shorthand synthesized, the compiler may call the static directly, `C.compare(a, b)`, instead of going through the supporter.
+Built-in types like *Int32* and *String* keep their built-in operators; their supporters exist for generic code.
 
-### Supporters and intersection types
+Enum types (RFC 50) would get `Equating` and `Comparing` supporters, by ordinal, in place of `@operation("_==_")` and `@operation("_<=>_")` methods.
 
-Reifying supports clauses would be a lot easier if there were a translatable way to write a type that is the intersection of interface types.
-Most nominal type systems don't allow that.
-Java has intersection types internally in its type inference engine, but every type that you can mention in Java source, by writing characters that specify it, is a class type, an interface type, a primitive type, or `void`.
-There's no way to say "a value of abstract type *A* that is also of abstract type *B*, so you can use all the API elements of both."
+### Host callers
 
-Supports clauses are basically intersections.
-An input like `elementFormatter: Formatting<T> supports T` says that at runtime the value is effectively the intersection of the interfaces in `<T>`'s supports clauses.
-They're meta interfaces, but when reifying, the distinction between meta interfaces and interfaces doesn't matter: the value can be used as any of them.
-That works because there is a single name to hang the hat on: the type parameter that has the supports clauses.
-
-Synthesized supporter methods for a generic type have no such name.
-So we explode out the combinations of delegate supporters a caller might have on hand.
-For `C` above, there are three supporter classes:
-
-- one that `extends Formatting<C<T, U>>` and takes a `Formatting<T>` delegate,
-- one that `extends Comparison<C<T, U>>` and takes a `Comparison<U>` delegate,
-- and one that extends both and takes both delegates.
-
-Each has a corresponding static supporter method.
-These classes are cheap: no state beyond their delegates, just behavior.
-Naming them is annoying, but in practice, the explosion probably doesn't lead to a huge number of types.
-
-To generate supporters for a type declaration:
-
-1. Filter its type parameters down to those with supports clauses.
-   The others need corresponding type parameters on the supporter methods, but no corresponding inputs.
-2. For each combination of filtered type parameters, generate a supporter class and a supporter method that takes delegate supporters for that combination.
-   The supporter extends those of the type's meta interfaces whose requirements the delegates satisfy.
-
-When generating a call to a supporter method, the compiler picks the method for the combination of delegates the call needs, as in the third case under *Testing and examples*.
-
-It would be nice to keep supporter classes close to the vest; they feel like implementation details, and exporting them blows up the namespace of whatever exports `C`.
-Intersection types would allow that, but we don't have them.
-The overexport is probably not a big problem though: the supporters only need to be visible to code that can mention `C`.
-
-Supporter method names need to not collide and need to be stable across builds.
-Kotlin's approach to optional parameters, generating overloads, doesn't help since overloads don't have distinct names.
-Instead, mangle the supporter name with the indices of the type parameters it expects delegate supporters for, e.g. `supporter_0` and `supporter_1` for the single delegate cases above and `supporter_0_1` for both.
-There's a basic presumption that additive changes don't break things.
-Type parameters are always kind of awkward there, but this is stable as long as type parameters aren't deleted.
-Adding one at the end keeps existing names; inserting one before others shifts their indices like a deletion would.
+An exported function's reifying inputs become ordinary parameters on hosts.
+Host code calls accessors to get supporters, e.g. `formatList(ls, List.formatting(Int32.formatting()))` for a list of lists.
+This is why accessor names should be stable.
 
 ## Rationale
 
@@ -289,26 +458,40 @@ Temper tried a "boxed" values approach where the int 1 is notionally a value tha
 
 This compile-time approach is readily translated since it lowers to things we already know how to translate, has no additional runtime cost, and is not a barrier to connections.
 
+The compile-time distinction needs a static type to work from.
+A value whose static type is *AnyValue*, or a type parameter with no reifying input in scope, can't be formatted or compared this way; that's a compile-time error, not a fallback to runtime type checks.
+
+Not allowing generic equality, `==` on values whose type has no known equality, is good for backend support.
+OCaml, which aggressively erases types, has the same restriction: its `=` has type `'a -> 'a -> bool`, so both operands must have the same static type.
+That avoids spurious equality between values of different types that happen to have the same structure in the OCaml runtime's uniform value representation, as `0`, `false`, `[]`, and `None` do.
+Temper backends for Perl and PHP would have the same hazard, and requiring an `Equating` supporter avoids it the same way: equality is always chosen for a statically known type.
+
+An earlier draft of this proposal declared all support in `supports` clauses on type definitions, backed by statics, with `supports` clauses on type parameters.
+That couldn't express contingent support, since a generic type's statics can't match the interface's method signatures when they need supporters for type arguments, and an extension function like `List.toString` didn't make `List` support `Formatting`, so lists of lists couldn't be formatted.
+It also needed a supporter class for each combination of type parameters' requirements, because a reifying input for `<T supports A<T> & B<T>>` would need an intersection type.
+Accessors with their own type parameters and reifying inputs, and one reifying input per meta interface, avoid both.
+
 ## Compatibility
 
-This approach will require changes to std and core which might break existing code.  Those changes will mostly be caught by compiler messages, so it will largely be a matter of making manual changes to std and core to add interfaces for comparison, equality, and stringification, the major ones, and then getting rid of super types like Equatable.
+This approach will require changes to std and core which might break existing code.  Those changes will mostly be caught by compiler messages, so it will largely be a matter of making manual changes to std and core to add interfaces for comparison, equality, and formatting, the major ones, and then getting rid of super types like Equatable.
 
-Generic operations that do `==` or `<` or stringification might change but probably not a source of frequent breakage.  Once operations like List joining are rephrased in terms of interfaces, auto-wiring should handle most pre-existing uses automatically.
+Generic operations that do `==` or `<` or formatting might change but probably not a source of frequent breakage.  Once operations like List joining are rephrased in terms of interfaces, auto-wiring should handle most pre-existing uses automatically.
 
 ## Implementation
 
 This requires changes to a number of parts of the compiler:
 
-1. Allow `supports` clause syntax but in a way that's just ignored
-1. Add interfaces to std/core for common operations that types can support: Equating, Comparison, Stringification
-1. Add `supports` clauses to existing types in std/core which are ignored.
-1. Change type declaration processing to store supports clauses in both class/interface types and type formal declarations
-1. Add syntax for `input supports T`, supports clauses on function/method inputs and make sure those supports clauses are available as metadata.
-1. Add static checks for supports clause requirements: a type has to have static methods corresponding to supported interface methods.
-   Test conflicting supports clauses like two supported types require the same method name.  (If this conflict proves a problem we could introduce
+1. Allow `supports` clause syntax on type definitions, `@supporter` on statics, and `input: I<T> supports T` on inputs, in a way that's just ignored.
+1. Add interfaces to std/core for common operations that types can support: Formatting, Hashing, Equating, Comparing.
+1. Add supporter accessors, explicit or via `supports` clauses, to existing types in std/core, including contingent ones for List, Map, and other generic types.
+1. Check `@supporter` declarations: inputs are all reifying, type parameters all appear in the return type, the return type is `I<D<…>>` for the declaring type or interface, inputs' supported types are proper subterms, and no two accessors overlap.
+1. Check `supports` clauses: the type has no type parameters, and has a static for each method of the interface without a default body.
+   Test two supported interfaces that require the same method name.  (If this conflict proves a problem we could introduce
    a way of allowing static methods to coexist by marking them with the interface type's method they support instead of relying solely on a naming convention.)
-1. Add class generation for supporter classes based on supports clauses and make sure there's metadata linking a class/interface declaration with a `supports` clause to its supporter classes.
-1. Change optional input processing in calls to distinguish between call inputs that are optional and missing because they have a default expression (`null` substituted) and ones that require auto-wiring of a supporting helper.  Do auto-wiring by constructing an expression that reuses a supporter in scope or falls back to fetching the type actual's appropriate supporter instance or that falls back to issuing an error message explaining why neither strategy works.
+1. Synthesize accessors and the hidden supporter class for `supports` clauses.
+1. Record accessors in library metadata, indexed by (meta interface, supported type definition), so resolution works across libraries.
+1. Change optional input processing in calls to distinguish between call inputs that are optional and missing because they have a default expression (`null` substituted) and reifying inputs, and fill in the latter by resolution, issuing an error message explaining why no strategy works when none does.
+1. Lower operators on types without built-in meanings through resolution.
 1. Get rid of redundant super types like interface Equatable.
 1. Publish a change note about breaking changes and fixup existing libraries.
 
@@ -329,8 +512,8 @@ Below we follow the style convention that a gerund names an interface meant for 
 
 ----
 
-*Formatting* supports appending bytes to a buffer.  A common pattern is
-to declare that a type `supports Formatting<SELF>` and then to define
+*Formatting* supports appending a string form of a value to a buffer.  A common pattern is
+to declare that a type `C` `supports Formatting<C>` and then to define
 `public toString(): String { Formatting.formatToString(this) }` which
 uses the static helper to allocate the buffer.
 
@@ -341,7 +524,7 @@ form for end-users.
     export interface Formatting<T> {
       formatTo(x: T, out: StringBuilder): Void;
 
-      public static formatToString<T supports Formatting<T>>(x: T, fmt: Formatting<T> supports T): String {
+      public static formatToString<T>(x: T, fmt: Formatting<T> supports T): String {
         let sb = new StringBuilder();
         fmt.formatTo(x, sb);
         sb.toString()
@@ -354,7 +537,7 @@ form for end-users.
 unlikely to overlap with other values, making it suitable for repeatedly
 identifying where a value resides within a hash table.
 
-When a type `supports Hashing<SELF> & Equating<SELF>` then two values
+When a type supports both `Hashing` and `Equating` then two values
 that equate to one another must have the same hash code.
 
     export interface Hashing<T> {
@@ -364,8 +547,8 @@ that equate to one another must have the same hash code.
 ----
 
 *Equating* allows checking equality of values of a type.  When a type
-`supports Equating<SELF>` then `areEqual` must specify a valid
-equivalence predicate; it must have the usual properties: identity (a
+supports `Equating` then `equal` must specify a valid
+equivalence predicate; it must have the usual properties: reflexivity (a
 == a), transitivity (a == b && b == c -> a == c) and symmetry (a == b)
 == (b == a).  This must be the case even when the value is or contains
 an IEEE-754 floating point number like a *Float64* which sometimes are
@@ -381,12 +564,12 @@ Equivalence checks should not have side-effects.
 ----
 
 *Comparing* allows ordering values as less-than, equivalent-to, or
-greater-than.  When a type `supports Equating<SELF>` then `compare`
-must specify a valid order; it must have the usual properties:
-identity (a <=> a == 0), strict anti-reflexivity and non-strict
-reflexivity (!(a < a), a <= a, etc.), transitivity (a <=> b < 0 && b
-<=> c < 0 = -> a <=> c < 0, etc.), and anti-symmetry (a < b == b > a,
-a <= b == b >= a).
+greater-than.  When a type supports `Comparing` then `compare`
+must specify a valid total order; it must have the usual properties:
+reflexivity (a <=> a == 0, so a <= a and !(a < a)),
+transitivity (a <=> b < 0 && b <=> c < 0 -> a <=> c < 0, etc.),
+anti-symmetry (a <= b && b <= a -> a <=> b == 0),
+and converse consistency (a < b == b > a, a <= b == b >= a).
 
     export interface Comparing<T> extends Equating<T> {
 
@@ -411,7 +594,7 @@ It should not have side-effects.
 class C(public s: String) supports Formatting<C> {
   public static formatTo(x: C, out: StringBuilder): Void {
     out.append("C(");
-    out.append(s);
+    out.append(x.s);
     out.append(")");
   }
 
@@ -419,11 +602,11 @@ class C(public s: String) supports Formatting<C> {
 }
 
 do {
-  // The toString above threads through the required Formatting supporter.
+  // The toString above gets C.formatting() for its fmt input.
   console.log(new C("Hello").toString()); //!logs "C(Hello)"
 
   // This generic function gets a supporter.
-  let f<T supports Formatting<T>>(x: T, fmt: Formatting<T> supports T) {
+  let f<T>(x: T, fmt: Formatting<T> supports T) {
     let sb = new StringBuilder();
     sb.append("f: ");
     fmt.formatTo(x, sb);
@@ -435,7 +618,7 @@ do {
   class MyCustomFormatting extends Formatting<C> {
     public formatTo(x: C, out: StringBuilder): Void {
       out.append("<<");
-      out.append(c.s);
+      out.append(x.s);
       out.append(">>");
     }
   }
@@ -445,7 +628,30 @@ do {
 }
 ```
 
-### Callee needs a supporter two ways: in scope, not in scope
+### Contingent support
+
+```ts
+do {
+  let lists: List<List<Boolean>> = [[false], [true, false]];
+  // Gets List.formatting(List.formatting(Boolean.formatting()))
+  console.log("${lists}"); //!logs "[[false], [true, false]]"
+}
+```
+
+```ts
+class NoSupports {}
+
+do {
+  let lists: List<List<NoSupports>> = [[new NoSupports()]];
+  console.log("${lists}");
+  // ERROR: List<List<NoSupports>> does not support Formatting:
+  //   List.formatting needs Formatting<List<NoSupports>> for its input el:
+  //   List.formatting needs Formatting<NoSupports> for its input el:
+  //   NoSupports does not support Formatting.
+}
+```
+
+### Callee needs a supporter: not supported, not in scope, in scope
 
 Here is a case where a class that does not support Formatting is used where it is needed.
 
@@ -458,92 +664,108 @@ class NoSupports /* DOES NOT SUPPORT Formatting */ {
   }
 }
 
-let f<T supports Formatting<T>>(x: T, fmt: Formatting<T> supports T): Void {
+let f<T>(x: T, fmt: Formatting<T> supports T): Void {
   let sb = new StringBuilder();
   fmt.formatTo(x, sb);
   console.log(sb.toString());
 }
 
 do {
-  f(new NoSupports());  // ERROR: Disallowed use of generic <T supports Formatting>; NoSupports does not support Formatting<NoSupports>.
+  f(new NoSupports());  // ERROR: NoSupports does not support Formatting.
 }
 ```
 
 Here is a case where a supporter is needed but none is available.
 
 ```ts
-export let f<T supports Formatting<T>>(x: T, fmt: Formatting<T> supports T): Void {
+export let f<T>(x: T, fmt: Formatting<T> supports T): Void {
   let sb = new StringBuilder();
   fmt.formatTo(x, sb);
   console.log(sb.toString());
 }
 
 // f can be called without an explicit `fmt` argument, but only if there
-// is a strategy in scope for finding one.
+// is a strategy for finding one.
 
-export let g<U supports Formatting<U>>(x: U): Void {
-  // g takes no parameter that supports its U.
-  // The call to `f` below is a all to f<U> based on type inference using `x` passed as a <T>,
+export let g<U>(x: U): Void {
+  // g takes no input that reifies Formatting for its U.
+  // The call to `f` below is a call to f<U> based on type inference using `x` passed as a <T>,
   // But `f` needs a second argument.  Since its second argument `supports T` which binds to U
-  // we look for something that supports U here, but there is nothing in scope.
-  f(x);
+  // we look for something that supports U here, but there is nothing in scope,
+  // and U is a type parameter so there are no accessors to look for.
+  f(x);  // ERROR: No Formatting<U> in scope for f's input fmt.  Add an input `…: Formatting<U> supports U` to g.
 }
 ```
 
 And here's a small difference to that where it is provided.
 
 ```ts
-export let f<T supports Formatting<T>>(x: T, fmt: Formatting<T> supports T): Void {
+export let f<T>(x: T, fmt: Formatting<T> supports T): Void {
   let sb = new StringBuilder();
   fmt.formatTo(x, sb);
   console.log(sb.toString());
 }
 
-// NOW, we have fmt in scope                 vvvv
-export let g<U supports Formatting<U>>(x: U, ufmt: Formatting<T> supports T): Void {
+// NOW, we have fmt in scope vvvv
+export let g<U>(x: U, ufmt: Formatting<U> supports U): Void {
   f(x);  // OK: The argument list gets `ufmt` as the second actual expression.
 }
 ```
 
-And here's a variation on that case, but it isn't an exact match.  We need to use U with Box's supporter static factory taking the in-scope one.
-TODO: Update strategies to support reifications that are not plain type parameter references, e.g. as below, getting a box supporter for uFmt.
+And here's a variation on that case, but it isn't an exact match.
+We need Box's accessor, with the in-scope supporter for its input.
 
 ```ts
-export class Box<A supports Formatting<A>>(public contents: A) supports Formatting<Box<A>> {
-  public static formatTo<A supports Formatting<A>>(x: Box<A>, out: StringBuilder, contentFmt: Formatting<A>): Void {
-    out.append("📦");
-    contentFmt.formatTo(x.contents, out);
+export class Box<A>(public contents: A) {
+  @supporter
+  public static formatting<B>(inner: Formatting<B> supports B): Formatting<Box<B>> {
+    new BoxFormattingSupport<B>(inner)
   }
 }
 
-export let f<T supports Formatting<T>>(x: Box<T>, fmt: Formatting<Box<T>> supports Box<T>): Void {
+class BoxFormattingSupport<B>(private inner: Formatting<B>) extends Formatting<Box<B>> {
+  public formatTo(x: Box<B>, out: StringBuilder): Void {
+    out.append("📦");
+    inner.formatTo(x.contents, out);
+  }
+}
+
+export let f<T>(x: Box<T>, fmt: Formatting<Box<T>> supports Box<T>): Void {
   let sb = new StringBuilder();
   fmt.formatTo(x, sb);
   console.log(sb.toString());
 }
 
-export let g<U supports Formatting<U>>(box: Box<U>, ufmt: Formatting<T> supports T): Void {
-  f(new Box(x));  // OK: The argument list gets `Box.supporter(ufmt)` as the second actual expression.
+export let g<U>(x: U, ufmt: Formatting<U> supports U): Void {
+  f(new Box(x));  // OK: The argument list gets `Box.formatting<U>(ufmt)` as the second actual expression.
 }
 ```
 
-### Supporter is in scope but not marked as supporting
+### Supporter is in scope but not marked as reifying
 
 ```ts
-export let f<T supports Formatting<T>>(x: T, fmt: Formatting<T> supports T): Void {
+export let f<T>(x: T, fmt: Formatting<T> supports T): Void {
   let sb = new StringBuilder();
   fmt.formatTo(x, sb);
   console.log(sb.toString());
 }
 
-export let g<U supports Formatting<U>>(x: U, ufmt: Formatting<T> /* MISSING: supports T */): Void {
-  f(x);  // ERROR: ufmt is exactly what is needed for f's fmt bot it is not marked as `supports T`
+export let g<U>(x: U, ufmt: Formatting<U> /* MISSING: supports U */): Void {
+  f(x);  // ERROR: ufmt is exactly what is needed for f's fmt but it is not marked as `supports U`
+}
+```
+
+### Ambiguous supporters in scope
+
+```ts
+export let g<U>(x: U, a: Formatting<U> supports U, b: Formatting<U> supports U): Void {
+  f(x);  // ERROR: Both a and b could be f's fmt.  Pass one explicitly.
 }
 ```
 
 ### Class supporting multiple interfaces
 
-Checks the case where a class supports two meta interfaces and has two type parameters each used by one and there are three calls that need to create supporters with supporting delegates and one needs to forward a supporter that delegates to the first type parameter's actual binding, another that delegates to the second's, and another that delegates to both.
+Checks that a function needing two operations takes two reifying inputs, and that an accessor returning a sub-interface satisfies needs for its super-interfaces.
 
 ```ts
 interface Inting<T> {
@@ -556,46 +778,99 @@ interface Stringing<T> {
 
 interface StringingAndInting<T> extends Stringing<T> & Inting<T> {}
 
-class C(public i: Int32, public s: String) supports StringingAndInting<T> {
+class C(public i: Int32, public s: String) supports StringingAndInting<C> {
   public static intIt(x: C): Int32 { x.i + 1 }
 
   public static stringIt(x: C): String { "(${x.s})" }
 }
 
-let usesInting<X supports Inting<X>>(x: X, sp: Inting<X> supports X): Int { sp.intIt(x) }
+let usesInting<X>(x: X, sp: Inting<X> supports X): Int32 { sp.intIt(x) }
 
-let usesStringing<X supports Stringing<X>>(x: X, sp: Stringing<X> supports X): String { sp.stringIt(x) }
+let usesStringing<X>(x: X, sp: Stringing<X> supports X): String { sp.stringIt(x) }
 
-let usesBoth<X supports StringingAndInting<X>>(x: X, sp: StringingAndInting<X> supports X): String {
-  "int ${sp.intIt(x), string ${sp.stringIt(x)}"
+let usesBoth<X>(x: X, i: Inting<X> supports X, s: Stringing<X> supports X): String {
+  "int ${i.intIt(x)}, string ${s.stringIt(x)}"
+}
+
+do {
+  let c = new C(1, "one");
+  console.log(usesInting(c).toString()); //!logs "2"
+  console.log(usesStringing(c)); //!logs "(one)"
+  // Both inputs get C.stringingAndInting()
+  console.log(usesBoth(c)); //!logs "int 2, string (one)"
 }
 ```
 
-This example highlights how *supports* differs from *extends*.  `C`
-can't just support `Inting<C> & Stringing<C>` and work with usesBoth;
-it has to support a named intersection of those types, because
-otherwise usesBoth would not have a valid type for its `sp` input.
+`C` can be used where any super-interface of a supported interface is needed.
+It works with `usesInting` even though its support clause does not include `Inting<C>`;
+its support clause includes something that is a subtype of `Inting<C>`.
 
-It also highlights that `C` can be used where it supports by extension.
-It works with `useInting` even though its support clause does not include `Inting<C>`;
-its support clause includes something that is a subtype of `Intint<C>`.
+### Accessor declaration checks
+
+```ts
+export class Pair<A, B>(public a: A, public b: B) {
+  // ERROR: input label is not a reifying input.
+  @supporter public static formatting1<X, Y>(label: String): Formatting<Pair<X, Y>> { ... }
+
+  // ERROR: type parameter Z does not appear in the return type.
+  @supporter public static formatting2<X, Y, Z>(
+    x: Formatting<X> supports X, y: Formatting<Y> supports Y, z: Formatting<Z> supports Z,
+  ): Formatting<Pair<X, Y>> { ... }
+
+  // ERROR: input p's supported type Pair<Y, X> is not a proper subterm of Pair<X, Y>.
+  @supporter public static formatting3<X, Y>(p: Formatting<Pair<Y, X>> supports Pair<Y, X>): Formatting<Pair<X, Y>> { ... }
+
+  // ERROR: an accessor in Pair must return an interface applied to Pair<…>.
+  @supporter public static formatting4(): Formatting<String> { ... }
+
+  // ERROR: `supports` clauses may not appear on types with type parameters.
+}
+```
+
+### Operators
+
+```ts
+class Version(public major: Int32, public minor: Int32) supports Comparing<Version> & Formatting<Version> {
+  public static compare(a: Version, b: Version): Int32 {
+    var delta = a.major <=> b.major;
+    if (delta == 0) { delta = a.minor <=> b.minor }
+    delta
+  }
+  public static formatTo(x: Version, out: StringBuilder): Void {
+    out.append("${x.major}.${x.minor}");
+  }
+}
+
+do {
+  let v1 = new Version(1, 2);
+  let v2 = new Version(1, 10);
+  console.log((v1 < v2).toString()); //!logs "true"
+  console.log((v1 == new Version(1, 2)).toString()); //!logs "true"  via Comparing's default equal
+  console.log("${v1} < ${v2}"); //!logs "1.2 < 1.10"
+}
+
+export let largest<T>(items: List<T>): T throws Bubble {
+  ...
+  if (item > largestSoFar) { // ERROR: No Comparing<T> in scope.  Add an input `…: Comparing<T> supports T` to largest.
+  ...
+}
+```
 
 ## Documentation
 
-See above for documentation for core meta interfaces like Formatting, Equatable
+See above for documentation for core meta interfaces like Formatting, Hashing, Equating, and Comparing.
 
 ### `supports`
 
 Here is a new section on supports clauses.  Documentation for `==`, `<=>`, and string interpolation should point to it with examples of how
-to declare that something supports the std/core interfaces like Formatting, Equating, and Comparing, and to use `@operation` metadata to
-get infix operator support.
+to declare that something supports the std/core interfaces like Formatting, Equating, and Comparing.
 
 ----
 
 `supports` for *Comparing*, *Formatting* and other cross-cutting operation
 ==========================================================================
 
-Comparison, Equating, Formatting, and Hashing are operations that many data
+Comparing, Equating, Formatting, and Hashing are operations that many data
 types need to support.
 
 Temper is opinionated about how this happens so that code has consistent
@@ -624,8 +899,8 @@ But if you wanted to find the minimum value as a generic operation, that would b
 
 ```temper inert
 export let minimum<T>(items: List<T>): T throws Bubble {
-  if (ls.isEmpty) { bubble() }
-  var minimumSoFar = ls[0];
+  if (items.isEmpty) { bubble() }
+  var minimumSoFar = items[0];
   let n = items.length;
   for (var i = 1; i < n; ++i) {
     let item = items[i];
@@ -643,18 +918,17 @@ cases, like deserialization where there is not a value of a generic type yet.
 It also doesn't allow Temper to specify consistent semantics.  And common super
 types complicate `@connection`.
 
-Adding `supports` clauses to *minimum* helps with this.
+Adding a reifying input to *minimum* fixes this.
 
 ```patch
 -export let minimum<T>(items: List<T>): T throws Bubble {
-+export let minimum<T supports Comparing<T>>(items: List<T>, cmp: Comparing<T> supports T): T throws Bubble {
-   if (ls.isEmpty) { bubble() }
-   var minimumSoFar = ls[0];
++export let minimum<T>(items: List<T>, cmp: Comparing<T> supports T): T throws Bubble {
+   if (items.isEmpty) { bubble() }
+   var minimumSoFar = items[0];
    let n = items.length;
    for (var i = 1; i < n; ++i) {
      let item = items[i];
--    if (item < minimumSoFar) {
-+    if (cmp.compar(item, minimumSoFar) < 0) {
+     if (item < minimumSoFar) {
        minimumSoFar = item;
      }
    }
@@ -662,39 +936,36 @@ Adding `supports` clauses to *minimum* helps with this.
  }
 ```
 
-There are three changes here:
-
-1. The type parameter `<T>` now "supports" `Comparing<T>` which means it can only be used with types
-   that also support that.  You can pass in a `List<String>` because the *String* type supports comparison
-   but a list of promises would not.
-2. There is an extra argumetn, `cmp` which also has a `supports` clause.
-   That argument reifies the comparison operator for the actual `T` used during the call.
-3. Instead of just saying `<` inside the loop to compare, it uses `cmp` to do the comparison.
+The only change is the extra input, `cmp`.
+Its `supports T` says that it reifies comparison for whatever type `T` is in a call.
+Because it's in scope, `item < minimumSoFar` compares using it.
+You can only call *minimum* with types that support comparison: you can pass in a `List<String>` because the *String* type supports comparison
+but a list of promises would not.
 
 But using *minimum* is just the same as before.
 
 ```ts
-console.log(minumum(["foo", "bar", "baz"])); //!logs "bar"
+console.log(minimum(["foo", "bar", "baz"])); //!logs "bar"
 ```
 
-The `minimum` funtion now takes to arguments, but because `cmp` has a `supports` clause, it's optional
+The `minimum` function now takes two arguments, but because `cmp` has a `supports` clause, it's optional
 and will be auto-filled using the actual type for *T*'s comparison.  Temper's compiler injects
-the String comparer, allowing generic operations to proceed according to the actual type's semantics,
+String's `Comparing` supporter, allowing generic operations to proceed according to the actual type's semantics,
 trait-like.
 
-To define support for cross-cutting operations, you can add `supports` clauses to your
-`class` or `interface` type.
+To define support for cross-cutting operations for a type without type parameters, you can add `supports` clauses to your
+`class` or `interface` type, with statics that implement the interface's methods.
 
 ```ts
 // Here's a type, a pair of strings.
 export class TwoStrings(
   public first: String,
   public second: String,
-) supports Comparison<TwoStrings> & Formatting<TwoStrings> {
-  // TwoStrings needs statics to support its formatters.
+) supports Comparing<TwoStrings> & Formatting<TwoStrings> {
+  // TwoStrings needs statics to support its interfaces.
 
   // It compares by the first, tie-breaking by the second in reverse order.
-  public static compare(a: TwoStrings, b: TwoString): Int32 {
+  public static compare(a: TwoStrings, b: TwoStrings): Int32 {
     var delta = a.first <=> b.first;
     if (delta == 0) { delta = b.second <=> a.second }
     delta
@@ -710,6 +981,50 @@ export class TwoStrings(
   }
 }
 ```
+
+Now `<`, `==`, and `"${…}"` work on *TwoStrings*.
+
+The `supports` clause is shorthand.
+For each meta interface it lists, Temper generates a *supporter accessor*, a static marked `@supporter` that returns a value implementing the interface by calling your statics.
+For *TwoStrings*, that's as if you had written:
+
+```ts
+  @supporter public static comparing(): Comparing<TwoStrings> { ... }
+  @supporter public static formatting(): Formatting<TwoStrings> { ... }
+```
+
+The shorthand only works for types without type parameters.
+For a type with type parameters, support usually depends on its type arguments' support, so you write the accessor yourself.
+Its inputs say what it depends on, and Temper fills them in the same way it fills in `cmp` above.
+
+```ts
+export class Pair<A, B>(public a: A, public b: B) {
+  // A Pair can be formatted when both its parts can.
+  @supporter
+  public static formatting<X, Y>(
+    x: Formatting<X> supports X,
+    y: Formatting<Y> supports Y,
+  ): Formatting<Pair<X, Y>> {
+    new PairFormattingSupport<X, Y>(x, y)
+  }
+}
+
+// Not exported: users of Pair only see Formatting<Pair<X, Y>>.
+class PairFormattingSupport<X, Y>(
+  private x: Formatting<X>,
+  private y: Formatting<Y>,
+) extends Formatting<Pair<X, Y>> {
+  public formatTo(p: Pair<X, Y>, out: StringBuilder): Void {
+    out.append("(");
+    x.formatTo(p.a, out);
+    out.append(", ");
+    y.formatTo(p.b, out);
+    out.append(")");
+  }
+}
+```
+
+Now `"${new Pair(1, "one")}"` is `"(1, one)"`, and `"${new Pair(1, new NoSupports())}"` is a compile-time error because *NoSupports* doesn't support *Formatting*.
 
 
 ## Effect on Backends
@@ -727,29 +1042,66 @@ MVS decision: No.  Let's just skip the `meta` keyword.
 
 Do we even need to mark interfaces used in supports clauses with a `meta` keyword or should we just allow any interface type in a supports clause?
 
-### Parameterized supporter accessors
+### Overlapping accessors
 
-Can we have the `static supporter` method take supporters for type parameters that have support requirements and auto-wire those too?
-See *Supporters and intersection types* above for one way: a supporter method per combination of delegate supporters.
+Decided for now: overlap is an error (see *Overlap*).
 
-TODO: is this already written in based on spoken notes above?
+Should we later allow overlapping accessors and pick the most specific, the way overload resolution does?
+That's Rust's unstable "specialization."
+It would allow, e.g., a compact formatting for `List<Byte>`, but it makes which supporter a call gets depend on more of the program, and in Rust it has raised soundness questions.
 
-### Require named intersections
+### Accessors on super-types and variance
 
-Do we need to be able to give names to groups of meta interfaces?
-`interface EquatingAndFormatting<T> extends Equating<T> & Formatting<T>`
-That would allow `static supporter` to receive a single argument at most that supports all of a type parameters's supports requirements.  Is that helpful?
-A named group is a way to give an intersection a name, which might also give some synthesized supporters a type to return besides an exploded-out supporter class.
+Decided for now: accessors are only found on the supported type and on the interface.
+
+With declaration-site variance, `Formatting<in T>`, an accessor returning `Formatting<C>` would satisfy a need for `Formatting<D>` when `D extends C`, and resolution could look in super-types.
+Without it, a sub-type needs its own accessor.
+Does Temper have, or plan, variance annotations?
+
+### Generic functions used as values
+
+`let h = formatList; h(ls)` leaves no call at which to fill in `elementFormatter`.
+One rule: fill in reifying inputs where the function is referenced, if its type arguments are known there, as a partial application; otherwise it's an error.
+
+### `==` on types without `Equating`
+
+Should `==` on a type with no built-in equality and no `Equating` supporter be an error, or keep whatever meaning it has today?
+Making it an error avoids generic equality, which the *Rationale* argues is good for backend support.
 
 ### Alternative for `X supports T` where supports means reifies
 
 `supports` is overloaded:
 
-1. `class C supports X<C>` and for `interface`s means "C provides statics corresponding to `X<C>`'s methods so we can autogenerate a supporter subclass of `X<C>` backed by `C`'s static
-2. `<T supports X<T>>` means `T` must only bind to types for which we can find a supporter instance for `X<T>`.
-3. `(x: X<T> supports T)` means `x`'s value reifies the *X* operation so in calls where `x` is not explicitly passed and once we know the actual type of `<T>` we can infer an expression to pass `x` through
+1. `class C supports X<C>` and for `interface`s means "C provides statics corresponding to `X<C>`'s methods so we can autogenerate a supporter accessor for `X<C>` backed by `C`'s statics.
+2. `(x: X<T> supports T)` means `x`'s value reifies the *X* operation so in calls where `x` is not explicitly passed and once we know the actual type of `<T>` we can infer an expression to pass `x` through
 
-Using "supports" for all three might be confusing. Let's bikeshed alternate terms for 3.
+(An earlier draft also had `<T supports X<T>>` on type parameters; reifying inputs replace it.  See *Shorthand for reifying inputs on type parameters*.)
+
+Using "supports" for both might be confusing. Let's bikeshed alternate terms for 2.
+
+### Shorthand for reifying inputs on type parameters
+
+Decided for now: no.  Type parameters do not take `supports` clauses, and every reifying input is declared explicitly.
+
+A possible nice-to-have, which we could add later without breaking anything:
+`<T supports Comparing<T>>` would declare a hidden, unnamed reifying input `Comparing<T> supports T`, one per interface listed.
+Operators and calls to other generic functions would find it in scope, so a body that only uses `<` on `T` wouldn't need to name an input.
+
+```ts
+// HYPOTHETICAL
+export let minimum<T supports Comparing<T>>(items: List<T>): T throws Bubble {
+  ...
+  if (item < minimumSoFar) { ... }  // uses the hidden Comparing<T> input
+}
+```
+
+Reasons to punt:
+
+- Fewer moving pieces.
+- Explicit inputs keep a Temper signature and its translations' signatures in direct correspondence.
+  Hidden inputs would need rules for their names and positions in host signatures.
+- Readability doesn't need it.
+  Documentation tools can derive, from the reifying inputs, a note on what operations each type parameter must support.
 
 ### Abstract out HashCode for backends
 
