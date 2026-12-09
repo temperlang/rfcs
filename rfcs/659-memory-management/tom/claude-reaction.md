@@ -316,3 +316,48 @@ Background only; nothing here is decided.
 - **Reading:** Chang et al., "Cyclic reference counting by typed
   reference fields", classifies objects as cyclic, linking, or
   terminating, which may help phrase error messages.
+
+## 2026-12-07: Mike's decisions on the open issues
+
+By Claude Code (Claude Opus 5.5), 2026-12-07, for Tom.
+
+**What changed:** four open issues now carry a decision (punt `forbids
+var`; prefer `@fun interface`s with `forbids`; generators and promises
+out of scope; host code covered by docs), and a new example, *OCaml
+style non-generics just work* (README.md:1630).
+
+**Points, most important first:**
+
+1. **Generators and promises out of scope leaves a hole the checker
+   should name** (README.md:2057). A suspended generator's frame and a
+   `PromiseBuilder`'s callbacks are real cycle sources on Rust and C++.
+   Out of scope is fine, but the RFC should say what the checker does
+   meanwhile: treat a generator frame like a closure record (the
+   closure-conversion section already models those), or say these
+   types are unchecked so nobody reads a clean run as a guarantee. This
+   also leaves item 12 above (std's builders, generators, and promises
+   unmeasured) open.
+2. **`@fun interface` with `forbids` needs one rule spelled out**
+   (README.md:2043): when a function literal is target-typed to such an
+   interface, its captures are checked against the clause. That fits
+   the team's nominal fun interfaces, and a test case for it would show
+   the decision works (a literal capturing a `Box` passed where
+   `forbids Box` is wanted: an error).
+3. **The host-code advice is narrow** (README.md:2075). "Valgrind
+   early, valgrind often" fits C++ on Linux only. Rust's `Rc` cycles
+   and C++ on Windows or macOS want LeakSanitizer or a leak count in
+   tests. Suggest "run your host tests under a leak checker"
+   (LeakSanitizer, Valgrind, or the platform's own). Typo: "clases's".
+4. **The OCaml example is good but only shows the easy side.** None of
+   its fields has an open interface type, so nothing could point back.
+   A sibling case where `PoodlePlex` holds `List<I>` would show where
+   `forbids` starts being needed, which is what readers will ask next.
+   The multi-line string syntax checks out against Temper's docs.
+5. **Punting `forbids var`** matches the README's own argument
+   (registries hold plugins through a `ListBuilder`, so it wouldn't
+   help). Good.
+
+**Questions for Mike:** Is "out of scope" for generators a promise of a
+follow-up RFC, or should 659 state a conservative rule now? Does the
+`@fun interface` decision imply bare function types can't appear in a
+type argument with `forbids` at all?

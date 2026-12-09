@@ -2,7 +2,7 @@
 
 Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
 
-Last updated: 2026-11-26
+Last updated: 2026-12-07
 
 Status: Draft
 
@@ -39,10 +39,13 @@ Each rule names its tests: settle cases in the compiler's
 
 - **S1. Meaning.** `{ ...old, a: e1, b: e2 }` is the object literal of
   `old`'s class that gives every constructor parameter: `a` and `b` as
-  written, the rest read from `old` by name. *Tests:* "a spread copies the
-  properties it doesn't give"; spreads.
-- **S2. Order.** `old` is evaluated once, before `e1`, then `e2`.
-  *Tests:* spreads.  (MVS: I.e. order of evaluation of expressions is left to right, and as-if pun expansion has been done)
+  written, the rest read from `old` by name, as the written-out literal
+  would read them. A `@data` class's properties are all public (S7), so
+  a spread never needs a private one. *Tests:* "a spread
+  copies the properties it doesn't give"; spreads.
+- **S2. Order.** Left to right, as if the spread were written out: `old`
+  is evaluated once, before `e1`, then `e2`, whatever the constructor's
+  parameter order. *Tests:* spreads.
 - **S3. Construction.** The class's constructor runs, so its checks apply.
   The copy is shallow:
 
@@ -52,13 +55,15 @@ Each rule names its tests: settle cases in the compiler's
 
   *Tests:* spreads.
 - **S4. Which spreads.** For now: exactly one spread, written first, of a
-  value whose type is a `@data` class; that class is built. Anything else
-  is an error. *Tests:* "spreads report what they can't copy", "a spread
-  names its class only as old's", "a spread of a value whose type is
-  unknown reports only why". (MVS: Agree, we can punt on combined spreads for now and hash them out if there's a use case for them)
+  value whose type is a `@data` class; that class is built, so a spread
+  may name `class:` only as `old`'s own class. Anything else is an
+  error. *Tests:*
+  "spreads report what they can't copy", "a spread names its class only
+  as old's", "a spread of a value whose type is unknown reports only
+  why".
 - **S5. Types.** The result is checked against the type wanted as the
   written-out literal would be, with the same messages. *Tests:* "a spread
-  that doesn't fit the type wanted reports as its literal does".  (MVS: I.e. no spread of the `class` pseudo property)
+  that doesn't fit the type wanted reports as its literal does".
 - **S6. `orelse` in properties.** Any property's value may use `orelse`,
   not just the first one's:
 
@@ -71,8 +76,9 @@ Each rule names its tests: settle cases in the compiler's
 
 ### `@data`
 
-- **S7. Properties.** Each constructor parameter is a property, public by
-  default. There are no other properties. *Tests:* "@data classes keep to
+- **S7. Properties.** Each constructor parameter is a property, public
+  whether or not it says so; `private` or `protected` is an error. There
+  are no other properties. *Tests:* "@data classes keep to
   their rules", "@data properties are public by default".
 - **S8. Construction.** No custom constructor. A `@data` object
   round-trips: constructing it from its own properties gives the same
@@ -100,8 +106,6 @@ Each broken rule is an error naming it:
   public y: Int = 0; // error: @data class Box may declare only its constructor's properties and methods, not property y
 }
 ```
-
-MVS: Inside a type's definition, are `private` proprties available to spread?
 
 ## Implementation notes
 
@@ -132,7 +136,7 @@ Worked out while building it, on the `object-spread` branch.
   1,939 Temper files found only former parse errors changed.
 - **Generic classes (S5):** a spread whose given values bind a type
   parameter two ways depends on the general fix for such calls on another
-  branch; checked once both merge (t1143).
+  branch; checked once both merge.
 - **Backend fixes found by the shared tests:** Rust now ends `if` chains
   that end in a value or panic as tail values. Lua no longer assigns
   `error("panic")`.
@@ -146,7 +150,21 @@ Worked out while building it, on the `object-spread` branch.
   properties *are* its parameters. Alternatives:
   - **Any class with readable same-named properties:** structural and
     surprising (getters, renames). Deferred to #686, and relaxing to it
-    later is backward compatible.
+    later is backward compatible. For example, `{ ...d, y: "b" }` of
+
+    ```temper
+    class D {
+      private x_: String;
+      public y: String;
+      public constructor(x: String, y: String) { this.x_ = x; this.y = y; }
+      public get x(): String { x_ }
+    }
+    ```
+
+    would read the getter `x` and pass it to the constructor's `x`,
+    which match by name only. A spread never reads a private property,
+    inside the class or out, so its meaning doesn't depend on where
+    it's written.
   - **No checks:** wrong copies on some classes.
 - **Defaults (S8):** round-tripping is `@data`'s own promise, and
   spreads rely on it to give the same values as writing every property
@@ -179,12 +197,13 @@ Worked out while building it, on the `object-spread` branch.
   parse errors changed.
 - Surveyed libraries' generated code compared before and after.
 
-### Order of Operations
+### Order of evaluation (S2)
 
-Using ++ to test that properties are done in order.
+For the `spreads` program: `++` shows the given values are evaluated in
+written order, not parameter order.
 
-```ts
-class C(
+```temper
+@data class C(
   public a: Int32,
   public b: Int32,
   public c: Int32,
@@ -197,7 +216,7 @@ class C(
 do {
   let oneTwoThreeFourFive = new C(1, 2, 3, 4, 5);
   let j = 10;
-  let spreadAndOutOfOrderProps = {
+  let spreadOutOfOrderProps = {
     ...oneTwoThreeFourFive,
     e: j++,
     d: j++,
@@ -207,35 +226,6 @@ do {
   //!logs "C(1, 2, 12, 11, 10)"
 }
 ```
-
-### Private and Getter
-
-A constructor input is assigned to a private property but exposed via a getter.
-
-The public interface is what we spread.
-
-```ts
-class D {
-  private x_: String;
-  public y: String;
-
-  public constructor(x: String, y: String) {
-    this.x_ = x; this.y = y;
-  }
-
-  public get x(): String { x_ }
-
-  public toString(): String { "D(x=${x}, y=${y})" }
-}
-
-do {
-  let ab = new D("a", "b");
-  let cb = { ...ab, x: "c" };
-  console.log("${cb}");
-  //!logs "D(x=c, y=b)"
-}
-```
-
 
 ## Documentation
 
@@ -255,7 +245,7 @@ do {
   { ...p2 }`), or none, the spread's own class stays, as today.
 - **Native host data shapes** for `@data`: records, dataclasses, and
   Python's `dataclasses.replace`.
-- **Lua:** fast construction for trivial constructors (t1126), which
+- **Lua:** fast construction for trivial constructors, which
   would help spreads and object literals alike.
 - **A spread changing a type argument** (`{ ...p, second: "s" }` for a
   `Two<Int>`): checked once the general fix for type parameters bound
