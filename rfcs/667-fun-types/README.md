@@ -72,7 +72,9 @@ lets us remove a good deal of code.
 
 Named types also avoid wrapping. Kotlin Temper's Java backend declared
 a SAM interface in each library's own package for each shape the JDK
-had none for, so a function passed from one library to another was
+had none for, with names built from its types, such as `Int32PairInt32`
+or `StringStringStringProcedure`, so a function passed from one library
+to another was
 wrapped in the other's interface, though Temper saw one type. A named
 interface is the same Java type in every library, and its constraints
 (F1, F4) still let hosts with structural function types write it as
