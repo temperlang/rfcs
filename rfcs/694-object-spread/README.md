@@ -154,14 +154,14 @@ Each broken rule is an error naming it.
 
 - **S7. Properties** (`data-properties`). Each constructor parameter is
   a property, public whether or not it says so; `private` or
-  `protected` is an error. There are no other properties. `Point`'s `x`
-  is public, so `p.x` reads it anywhere.
+  `protected` is an error. There are no other instance properties.
+  `Point`'s `x` is public, so `p.x` reads it anywhere.
 
   ```temper
   @data class Hidden(private n: Int) {}
   // @data class Hidden's property n must be public
   @data class Extra(n: Int) { public twice: Int = n * 2; }
-  // @data class Extra may declare only its constructor's properties and methods, not property twice
+  // @data class Extra may declare only its constructor's properties, methods, and statics, not property twice
   ```
 
   *Tests:* "@data classes keep to their rules", "@data properties are
@@ -184,23 +184,27 @@ Each broken rule is an error naming it.
   can hold null has no default but null", "@data defaults that can't
   give null are fine".
 - **S9. Everything else** (`data-members`). Methods (with explicit
-  visibility), supertypes, and statics are allowed.
+  visibility), supertypes, and statics (methods, and properties, `let`
+  or `var`) are allowed. Statics are the class's, not its objects', so
+  spreads and round trips never touch them.
 
   ```temper
   interface Shape { area(): Int; }
   @data class Square(side: Int) extends Shape {
+    public static unitSide: Int = 1;
     public area(): Int { side * side }
-    public static unit(): Square { new Square(1) }
+    public static unit(): Square { new Square(Square.unitSide) }
   }
   let s = { ...Square.unit(), side: 3 };
-  console.log("${s.area()}");
-  // logs: 9
+  console.log("${s.area()} ${Square.unitSide}");
+  // logs: 9 1
   @data class Loose(n: Int) { twice(): Int { n * 2 } }
   // Members of class Loose require explicit visibility: [.twice(...)]
   ```
 
   *Tests:* "@data methods and hidden properties still need their
-  visibility", "spreads with other decorators and shapes".
+  visibility", "spreads with other decorators and shapes", "a @data
+  class's statics are the class's, not its objects'".
 - **S10. Where** (`data-classes-only`). Only on classes, and not on
   `@connected` ones.
 
