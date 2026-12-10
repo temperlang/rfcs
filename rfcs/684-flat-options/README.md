@@ -2,7 +2,7 @@
 
 Author(s): Mike S.
 
-Last updated: 2026-11-23
+Last updated: 2026-12-10
 
 Status: Draft
 
@@ -83,7 +83,7 @@ Clarify **which subtype-like relationships are translatable**.  Temper uses a nu
 
 Every type formal definition must fall into one of three cases:
 
-1. **Agnostic**: the type formal has no `extends` clause.
+1. **Agnostic**: the type formal has no `extends` clause or its `extends` clause is only agnostic type parameter references.
    It may bind to a nullable type or to a non-nullable type.
    On a backend like Rust, it might bind to a Rust option type or to a type that is not an option type.
    Temper's `List<String>` could be a Rust `Vec<String>`, but `List<String?>` would be a `Vec<Option<String>>`.
@@ -92,7 +92,9 @@ Every type formal definition must fall into one of three cases:
 3. **Non-nullable**: the `extends` clause is non-empty, and every upper bound is non-nullable.
    An upper bound is non-nullable when it's a reference to a type formal that is non-nullable by these rules, or when it is not a reference to a type formal and does not have a question mark.
 
-This needs no new syntax.  The `extends` clauses are enough, as long as we do not infer an *AnyValue* upper bound for a type formal without an explicit one, and make it illegal to mix nullable and non-nullable upper bounds.
+(See documentation below for examples of these kinds)
+
+This needs no new syntax.  The `extends` clauses are enough. Unlike before, the compiler no longer infers an *AnyValue* upper bound for a type formal without an explicit one, and make it illegal to mix nullable and non-nullable upper bounds.
 
 Below, `T` names an agnostic type formal, `U` a non-nullable one, and `V` a nullable one.
 
@@ -348,7 +350,18 @@ Since *Int </: Option\<AnyValue>* and *String </: Option\<String>*, those signat
 When a narrower return type like `SomeType` overrides a `SomeType?`, we can detect that using the same kind of signature adjustment checks we need for Java and C#.
 Optioning backends that allow method overloading could bridge like the Java above, but how overloading works is very language specific and potentially creates other translation hazards.
 
-TODO: draft a rule for signature narrowing.
+The solution here is in TmpL, for an optioning backend to use public override to public bridges.
+
+```patch
+ interface I {
+   f(i: Int): Option<String>;
+ }
+ class C extends I {
+-  public f(i: Option<AnyValue>): String { "Hello" }
++  public f(i: Option<AnyValue>): Option<String> { Some(f$1(i)) }
++  private f$1(i: Option<AnyValue>): String { "Hello" }
+ }
+```
 
 #### Signature specialization
 
@@ -441,19 +454,50 @@ Std stubs and core template code need to follow the new discipline (see *Core an
 - Stop inferring an *AnyValue* upper bound for type formals without an explicit one.
 - Classify each type formal definition as agnostic, nullable, or non-nullable, rejecting mixed bounds and cyclic `extends` clauses.
 - Check type phrases like `T?`, `null` checks, casts that remove nullity, and type bindings against the classification.
-- Go over std stubs and core templates, adjusting bounds and moving methods into extension functions where needed.
+- Go over std stubs and core templates, adjusting bounds.
+  Most upper bounds for things like Listed/Mapped/PromiseBuilder/Promise/Generator are agnostic.
+  Some methods that do things like filtering null, or returning null on not-found will need to become extension functions.
 
 ## Testing and examples
 
-Tests should include, with the error messages expected:
+See in documentation the nutshell example.
 
-- mixed nullable and non-nullable upper bounds fail with "pick a lane",
-- cyclic `extends` clauses fail,
-- `T?` for an agnostic `T` fails, as in `firstOrNull<T>` above,
-- comparing a value of an agnostic type to `null` fails,
-- each of the bindings in the table below, passing or failing as it says,
-- `firstNonNull` passes, and on a backend with option types, unpacks options,
-- `firstOrNull<U extends AnyValue>` passes, and `firstOrNull` of a `List<String?>` fails.
+----
+
+Cyclic extends.
+
+```ts inert
+let f<
+  A extends A,  // ERROR: cyclic extend
+  B extends B?, // ERROR: cycle with `?` so type is not exactly the same
+  C extends D,  // ERROR: indirect cycle
+  D extends C,  // ERROR: other half of that indirect cycle
+>(): Void {}
+```
+
+----
+
+Functional tests
+
+```ts
+let firstOrNull<U extends AnyValue>(ls: List<U>): U? {
+  if (ls.isEmpty) { null } else { ls[0] }
+}
+
+let firstNonNull<U extends AnyValue, T extends U?>(ls: List<T>): U throws Bubble {
+  for (let el of ls) {
+    if (el != null) {
+      return el;
+    }
+  }
+  bubble()
+}
+
+console.log("firstNonNull: ${firstNonNull([null, null, "foo", "bar"])}"); //!logs "firstNonNull: foo"
+console.log("firstOrNull([]): ${firstOrNull<String>([])}"); //!logs "firstOrNull([]): null"
+console.log("firstOrNull(['foo']): ${firstOrNull(["foo"])}"); //!logs "firstOrNull(['foo']): foo"
+```
+
 
 ### Bindings
 
@@ -550,23 +594,137 @@ class C<W> extends I<W> {
 
 The reference documentation for type formals needs to explain the three kinds, with the background on nested options above, and explain how to fix "pick a lane" errors and uses of an agnostic type formal that need a nullable or non-nullable one.
 
+### New documentation section: type-parameter-kinds
+
+This is referenced from the documentation for `class`, `interface`, `let` and `fn` since all of those allow declaring type parameters, or if there's an existing type formal topic, from there.
+
+----
+
+Temper has generic type parameters similar to many programming languages `<T extends Foo>` specifies an unknown type that can be any subtype of *Foo*.
+
+But Temper places some restrictions on type parameters; each has to be one of three kinds:
+
+1. Agnostic: it has no upper bounds, or all its upper bounds are references to agnostic type parameters
+2. Nullable: all its upper bounds are nullable
+3. Non-Nullable: all its upper bounds are not nullable
+
+The reason for these restrictions is to allow translating nullable types with consistent semantics; some target languages use `null`-accepting references and some use "Option" types.
+
+Consider a type parameter with mixed upper bounds.
+
+```ts
+interface Foo {}
+
+interface Bar {}
+
+class C extends Foo & Bar {}
+
+let f<T extends Foo & Bar?>(x: T): Void {}
+```
+
+Translating to Java, which allows nullable references, *C* extends *Foo* and it extends *Bar*, so that seems like it should translate just fine.
+**The problem**: On OCaml, *Foo* might translate to type `foo` and *Bar?* to `bar option`; because of that `option` affix, those are not both super-types of any common sub-type.
+
+The kind of type parameter constrains how you can use it
+Here are the restrictions in a nutshell:
+
+```ts inert
+let f<
+
+// Examples of the kinds
+  A,                       // Agnostic
+  N extends AnyValue?,     // Nullable because extends a `?` type
+  NN extends StringIndex,  // Non-Nullable, extends but not nullable.
+
+// When a type parameter has an upper bound that is a type parameter reference, it's the same kind
+// (as long as you're not mixing bounds).
+
+  A2 extends A,            // Agnostic because, although it has an upper-bound, that is agnostic.
+  N2 extends N,            // Nullable because N is a nullable upper-bound
+  NN2 extends NN,          // Non-Nullable because NN is a non-nullable upper-bound
+
+// NN? is a nullable upper-bound even though NN is not, so N3 is nullable.
+
+  N3 extends NN?,
+
+>(): Void {
+
+  // And whether something is nullable restricts how you can use it.
+
+  let a1: A = ...;    // OK
+  let a2: A? = ...;   // ERROR: Using `?` with an agnostic bound is not ok.
+
+  // ERROR: Doesn't make sense to ask if an agnostic type is null.
+  // We can't always translate this check.
+  if (a1 != null) { ... }
+
+
+  let n1: N = ...;    // OK
+  let n2: N? = ...;   // ERROR: Already nullable.
+
+  // OK: We can translate a null-check for a nullable type even without knowing the exact type.
+  if (n1 != null) { ... }
+
+
+  let nn1: NN = ...;  // OK
+  let nn2: NN? = ...; // OK
+
+  // Also OK.
+  if (nn2 != null) { ... }
+  // ERROR: No, don't ask if a value of a non-null type is null.
+  if (nn1 != null) { ... }
+}
+```
+
+### Optional arguments
+
+The section on optional inputs should have an explicit caveat about `null` and type parameter kinds.
+The sections on null coalescing (`?.` and `??`) do not need explicit caveats since they are obviously null-related.
+
+----
+
+> [!CAUTION]
+>
+> Because optional arguments pass `null` under the hood, they can interact badly with [restrictions on generic type parameters].
+>
+> ```ts inert
+> let f<T>(x: T, y: T = x): List<T> { [x, y] }
+> // ERROR: <T> is an agnostic type parameter, so T? is not allowed
+> ```
+>
+> It is often possible to rephrase an agnostic type parameter to have an explicit upper bound.
+>
+> ```ts
+> let f<T extends AnyValue?>(x: T, y: T = x): List<T> { [x, y] }
+> // OK
+> ```
+
+
 ## Effect on Backends
 
 Backends whose target languages use a `null`-like singleton should not need changes.
+
+Tom did a [census](./tom/claude-initial-thoughts.md#impact-census) on how this affects existing libraries translated to optioning backends.
 
 Backends that use option types can rely on there being no nested options.
 A nullable type formal's representation is always an option, and it binds to the un-optioned type; an agnostic one's is whatever it binds to.
 Where a value is assigned across an assignable-to but not subtype-of relationship, the backend inserts wrapping or unwrapping instructions.
 
+C# drew heavily from Java so it has Java-style reference types, and it also value types. Unlike Java, C#'s value types are an open category and
+it does not use auto-boxing the way Java does.  This leads to C# generics that often work only with one of reference/value types, and these
+restrictions help Temper only produce TmpL that translates well to C# generics workarounds.
+See also [Tom's writeup](./tom/claude-csharp-nested-nullables.md).
+[.NEXT's *Optional* type](https://dotnet.github.io/dotNext/features/core/optional.html) is where that backend should move when version support allows.
+
+Rust, OCaml, F#, and other FP-style languages tend to use option types instead of nullable reference/pointer types.  Backends for these languages will need to plan for fewer corner cases with these constraints.
+
 ## Open Issues
 
-### Type formals bounded by agnostic type formals
-
-What kind is `W` in `<T, W extends T>`?
-Its only upper bound is neither nullable nor non-nullable.
-Either `W` is agnostic because its bound is, or it is an error.
-
 ### `V?` where `V` is nullable
+
+Decision: error for now.
+
+----
 
 Should `V?` for a nullable `V` be an error, a warning, or allowed since it means the same as `V`?
 

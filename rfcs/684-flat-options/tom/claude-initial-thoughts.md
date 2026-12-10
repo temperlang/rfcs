@@ -26,15 +26,15 @@ are the new compiler's `lib/core` and `lib/std` as of this date. Bindings
 that inference picks are not counted. Only written-out type arguments
 are.
 
-| Where | Declarations | Agnostic | Non-nullable | Nullable | Needs a change |
-|---|---|---|---|---|---|
-| core | 26 | 20 | 17 | 0 | none in core itself |
-| std | 4 | 4 | 0 | 0 | `OrNullJsonAdapter<T>`, and net's `Promise<String?>` |
-| Argmas | 17 | 17 | 0 | 0 | 4 seeds, 4 more by propagation |
-| Chromarite | 1 | 1 | 0 | 0 | none |
-| Ordable | 2 | 2 | 0 | 0 | none |
-| Hrefine, Kelpto, Wherewith | 0 | 0 | 0 | 0 | none |
-| total | 50 | 44 | 17 | 0 | 9 formals, 1 type argument |
+| Where                      | Declarations | Agnostic | Non-nullable | Nullable | Needs a change                                       |
+|----------------------------|--------------|----------|--------------|----------|------------------------------------------------------|
+| core                       | 26           | 20       | 17           | 0        | none in core itself                                  |
+| std                        | 4            | 4        | 0            | 0        | `OrNullJsonAdapter<T>`, and net's `Promise<String?>` |
+| Argmas                     | 17           | 17       | 0            | 0        | 4 seeds, 4 more by propagation                       |
+| Chromarite                 | 1            | 1        | 0            | 0        | none                                                 |
+| Ordable                    | 2            | 2        | 0            | 0        | none                                                 |
+| Hrefine, Kelpto, Wherewith | 0            | 0        | 0            | 0        | none                                                 |
+| total                      | 50           | 44       | 17           | 0        | 9 formals, 1 type argument                           |
 
 The compiler's functional test cases add 29 more declarations (26
 agnostic and 5 non-nullable formals), with no sites that would break.
