@@ -21,7 +21,7 @@ Callers handle the error with `orelse` or `catch (e)`, or pass it on,
 marking each call that passes it on with `try`. Errors carry a message
 and a cause, and each backend shows them in its host's idiom. Bugs
 panic, and nothing in Temper catches a panic. `Bubble` is gone. The
-[Specification](#specification) gives the rules, S1 to S16, each
+[Specification](#specification) gives the rules, S1 to S17, each
 with a name.
 
 ## Background
@@ -680,6 +680,33 @@ let sign(text: String): Int throws SignError {
   *Tests:* "Bubble and bubble() are gone, with a message on how to
   migrate", "a try right before orelse or catch covers nothing that
   propagates".
+
+- **S17. No hidden failures** (`no-hidden-failures`). A member that
+  Temper calls with no call written can't declare `throws`: a getter
+  (a property read), a setter (a property assignment), and `toString()`
+  (string interpolation). So `try` marks every place that may fail,
+  and `toString()` stays the host's own string conversion, which Java,
+  C#, and Rust can't declare to fail. A member that may fail is an
+  ordinary method, as `setPercent(v)` for a setter that validates. Any
+  operators Temper later lets types define fall under this rule too.
+
+  ```temper
+  class Gauge { public set percent(v: Int): Void throws RangeError { … } }
+  // A setter can't declare throws, as a property assignment has no call to mark with try; use a method, as setPercent(v)
+  ```
+
+  Options considered, should the rule need loosening:
+
+  - **Operators on user types,** as a dynamically sized vector's
+    `a + b`: a size mismatch is a bug, so the operator panics
+    (`bugs-panic`), as integer `/` does; a caller who wants to handle
+    it calls a method that declares the failure, as `a.tryPlus(b)`, or
+    checks sizes first.
+  - **Allowing `throws` on getters and setters,** marked as
+    `try c.percent` and `try c.percent = 150`, checked as calls are.
+    Lifting the rule breaks no code; adding it later would have.
+
+  *Tests:* "getters, setters, and toString can't declare throws".
 
 ## Rationale
 
