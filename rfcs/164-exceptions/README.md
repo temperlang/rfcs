@@ -152,7 +152,7 @@ What host code sees for `sign`, from the backends' goldens (testkit
 The rules are complete against Temper's `main`: every change the
 proposal makes is one of them. Each has a number, for reading order,
 and a name, which stays put when rules are added or reordered: cite
-rules by name, as S5 `try-marks-propagation`. Each names its tests:
+rules by name alone, as `try-marks-propagation`, not by number. Each names its tests:
 settle cases in `crates/temper-frontend/tests/settle/` (`errors.cases`
 unless another file is named), `settle-std/`, and `settle-try/`, and
 parse cases in `crates/temper-syntax/tests/`, quoted by name; testkit

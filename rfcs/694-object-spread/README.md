@@ -32,8 +32,8 @@ of [#686](https://github.com/temperlang/temper/issues/686)).
 ## Specification
 
 Each rule has a number, for reading order, and a name, which stays put
-when rules are added or reordered: cite rules by name, as S1
-`spread-meaning`. Each names its tests: settle cases in the compiler's
+when rules are added or reordered: cite rules by name alone, as
+`spread-meaning`, not by number. Each names its tests: settle cases in the compiler's
 `crates/temper-frontend/tests/settle/types.cases`, quoted by name, and
 "spreads", the shared testkit program run on every backend.
 
