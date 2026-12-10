@@ -468,10 +468,10 @@ let p: Pred = isPos;
 
   | Host | Core's role names | `export @fun interface Tick(i: Int): Void;` |
   |---|---|---|
-  | C++ | `std::function<bool(int32_t)>` | `using Tick = std::function<void(int32_t)>;` |
+  | C++ | `std::function<bool(int32_t)>` | `using Tick = std::function<void(int32_t i)>;` |
   | C# | the signature's `Func` or `Action`; `Comparator<T>` is `Comparison<T>` | `using Tick = System.Action<int>;` per file; past `Func`'s 16 parameters, a `delegate` of its name |
   | Java | the JDK's (below) | `@FunctionalInterface interface Tick { void apply(int i); }` |
-  | JavaScript | a JSDoc function type, `(arg0: number) => boolean` | a JSDoc `@callback`, `import("lib/mod.js").Tick` from other modules |
+  | JavaScript | a JSDoc function type, `(arg0: number) => boolean` | a JSDoc `@callback`, `import("lib/mod").Tick` from other libraries |
   | Lua | a LuaCATS `fun(arg0: integer): boolean` | `---@alias mod.Tick fun(i: integer)`, generic too |
   | Python | `Callable[[int], bool]` | `Tick: TypeAlias = Callable[[int], None]` |
   | Rust | `Arc<dyn Fn(i32) -> bool + Send + Sync>` | `pub type Tick = Arc<dyn Fn(i32) + Send + Sync>;` |
@@ -602,7 +602,9 @@ the language docs use named interfaces throughout.
 
 - **Host mechanics:** C# names a non-generic interface by a per-file
   `using` alias unless a name clashes, and its docs show the signature,
-  `<c>int IntOp(int x)</c>`. JS re-`@typedef`s callbacks in the
+  `<c>int IntOp(int x)</c>`, for parameters, properties, and results.
+  C++ names the parameters in the alias's `std::function`, and Rust's
+  and Python's aliases list them in a doc line. JS re-`@typedef`s callbacks in the
   module's public file. Lua's aliases have no value, so no table holds
   them. Python and Rust write the bare function type when the alias
   can't carry the type parameters (out of order, or unused), and C# and
