@@ -253,9 +253,12 @@ tests by crate and function.
   arguments may come from other arguments, explicit type arguments, the
   type wanted, or the value itself (declared types, or a literal's body
   result: `ls.map { x => x.toString() }` solves `R`). Anything else is
-  an error: an untyped `var` (F6), `AnyValue` wanted ("A function
-  literal needs a @fun interface type here, not AnyValue"), an untyped
-  list literal, or a parameter of bare type `T` that nothing else
+  an error: an untyped `let` or `var` of a reference, as `let pf =
+  isPos;` ("pf needs a declared @fun interface type, since a function
+  reference has no type of its own"), unlike a literal's (F6); an
+  untyped `var` of a literal (F6); `AnyValue` wanted ("A function
+  literal needs a @fun interface type here, not AnyValue"); an untyped
+  list literal; or a parameter of bare type `T` that nothing else
   solves ("…needs a @fun interface type here: give it one, as in `let
   p: Predicate<Int> = …`").
   - **A method reference binds early:** `e.m` evaluates `e` once, where
@@ -298,14 +301,15 @@ tests by crate and function.
   `functions` (a `Void` literal's last value, pure and not).
 - **F6. A function literal in a `let` or `var`.** An untyped `let f =
   fn (x: Int): Int { … }` declares a function, exactly as `let f(x:
-  Int): Int { … }` does, with the same requirements and its name `f`
-  (Tom and Mike's intent for the short form). A typed `let p: Pred = fn
-  …` holds a value, and its literal may call itself by `p`. A `var` of
-  a function needs a type ("v needs a declared @fun interface type,
-  since a function literal has no type of its own"), and its literal
+  Int): Int { … }` does, with the same requirements and its name `f`.
+  Only a literal does: an untyped `let` of a reference is an error
+  (F5). A typed `let p: Pred = fn …` holds a value, and its literal may
+  call itself by `p`. A `var` of a function needs a type ("v needs a
+  declared @fun interface type, since a function literal has no type of
+  its own"), and its literal
   can't name the `var`, at module level too ("v has not been
   declared"), since the `var` may hold another value by then. A generic
-  literal, `fn<T> (x: T): T { x }`, may only be an untyped `let`'s
+  literal, `fn<T>(x: T): T { x }`, may only be an untyped `let`'s
   value, which declares a generic function; anywhere else it's an
   error ("A generic function literal can't be a value; give apply's
   types instead").
@@ -334,7 +338,7 @@ tests by crate and function.
   `fun_interface_conversions`; testkit `functions`,
   `generic-references`.
 - **F8. `fn (…): R { … }` is a literal after an operator too:** a `:`
-  right after a closed `fn (…)` or `fn<T> (…)` group takes only that
+  right after a closed `fn (…)` or `fn<T>(…)` group takes only that
   group, so `m ?? fn (x: Int): Boolean { false }` needs no parentheses.
   Where a type goes, it's still a bare function type (F1).
 
@@ -408,6 +412,68 @@ tests by crate and function.
   `fun_aliases_only_unclashed`, `fun_docs_read_as_signatures`;
   temper-be-rust `class-edges`.
 
+### Examples
+
+Typical uses, each labeled with its rules; the comments give what the
+interpreter logs:
+
+```temper
+@fun interface Pred(x: Int): Boolean; // F1: the short form
+@fun interface Check {                // F1: the long form
+  apply(y: Int): Boolean;
+}
+
+let isPos(x: Int): Boolean { x > 0 } // a signature, not a type
+let keep(p: Pred, n: Int): Boolean { p(n) }
+let id<T>(x: T): T { x }
+
+let p: Pred = isPos;                   // F5: a reference
+let r1 = keep(fn (x) { x > 1 }, 3);    // F5: x is Pred's Int
+let r2 = keep(4) { x => x > 5 };       // F5: a trailing block
+let ns: List<Int> = [1, 2];
+let words = ns.map { n => "n${n}" };   // F3, F5: a Mapper<Int, String>
+let c: Check = Check(p);               // F7: converting is explicit
+let same: Mapper<String, String> = id; // F5: id<String>
+let fact = fn (n: Int): Int {          // F6: declares fact
+  if (n <= 1) { 1 } else { n * fact(n - 1) }
+};
+let orZero(pn: Pred?): Check {         // F7, F8
+  Check(pn ?? fn (x: Int): Boolean { x == 0 })
+}
+console.log("${p(1)} ${p.apply(-1)} ${r1} ${r2} ${words.join(",") { w => w }}");
+// logs: true false true false n1,n2 (F2: p.apply(-1) is p(-1))
+console.log("${c(2)} ${same("s")} ${fact(4)} ${orZero(null)(0)}");
+// logs: true s 24 true
+```
+
+Errors, with the same `Pred`, `Check`, `isPos`, and `p`, each
+followed by its message:
+
+```temper
+let all(f: fn (Int): Boolean): Void {}
+// F1: `fn (Int): Boolean` isn't a type; use a @fun interface
+let s = p.toString();
+// F2: Pred is a @fun interface, whose only member is apply, not toString
+let pa: Pred = p.apply;
+// F2: p.apply is only called, as p.apply(…); for the function itself, use `p`
+let c: Check = p;
+// F4: A Pred isn't a Check; to convert it, write `Check(p)`
+let a: AnyValue = isPos;
+// F5: isPos needs a @fun interface type here, not AnyValue
+let tick: Consumer<Int> = isPos;
+// F5: Cannot assign to Consumer<Int32> (apply(item: Int32): Void) from a function of Int32 returning Boolean
+let pf = isPos;
+// F5: pf needs a declared @fun interface type, since a function reference has no type of its own
+var v = fn (x: Int): Boolean { x > 0 };
+// F6: v needs a declared @fun interface type, since a function literal has no type of its own
+let g: Pred = fn<T>(x: T): Boolean { true };
+// F6: A generic function literal can't be a value; give apply's types instead
+let n = new Check(p);
+// F7: Cannot instantiate abstract type Check; to convert a function to it, write `Check(p)`
+let toCheck(pn: Pred?): Check { Check(pn) }
+// F7: Expected subtype of a function of Int32 returning Boolean, but got Pred? (apply(x: Int32): Boolean)
+```
+
 ## Rationale
 
 - **Named, not `Fn`:** `Tokenizer` says what `fn (String, Int, Boolean):
@@ -429,8 +495,9 @@ tests by crate and function.
 - **Only `apply` (F2):** hosts' functions share no other members;
   `p.apply(x)` reads as Java's.
 - **A wanted type for every value (F5, F6):** hosts' lambdas need a
-  target type, as in Java and C#, and can't be generic. Early binding
-  is what those hosts do. This is the boxing above, and statics and
+  target type, as in Java and C#, and can't be generic. An untyped `let`
+  of a literal is the short form of a declared function, as Tom and
+  Mike intended. Early binding is what those hosts do. This is the boxing above, and statics and
   exports, called directly, need no interface.
 - **`Void` names (F3):** hosts split them (C#'s `Action`, Java's
   `Consumer`).

@@ -46,8 +46,12 @@ Each rule names its tests: settle cases in the compiler's
 - **S2. Order.** Left to right, as if the spread were written out: `old`
   is evaluated once, before `e1`, then `e2`, whatever the constructor's
   parameter order. *Tests:* spreads.
-- **S3. Construction.** The class's constructor runs, so its checks apply.
-  The copy is shallow:
+- **S3. Construction.** A spread builds a new object of `old`'s class,
+  as the written-out literal would. A `@data` class has no constructor
+  of its own (S8), so nothing runs but storing the values: each is
+  checked against its parameter's type when compiling (S5), and a
+  `null` for a parameter with a default gives the default, which S8
+  makes `null` wherever a property can hold null. The copy is shallow:
 
   ```temper
   let b = { ...a, n: 1 }; b.items.add(5); // a.items has the 5 too
@@ -62,8 +66,12 @@ Each rule names its tests: settle cases in the compiler's
   as old's", "a spread of a value whose type is unknown reports only
   why".
 - **S5. Types.** The result is checked against the type wanted as the
-  written-out literal would be, with the same messages. *Tests:* "a spread
-  that doesn't fit the type wanted reports as its literal does".
+  written-out literal would be, with the same messages. So is each
+  given property: naming one the class lacks is an error, "Point has no
+  property `z`; did you mean `x`?", or "Point has no property `color`;
+  it has `x` and `y`" when no name is close. *Tests:* "a spread that
+  doesn't fit the type wanted reports as its literal does", "spreads
+  report what they can't copy".
 - **S6. `orelse` in properties.** Any property's value may use `orelse`,
   not just the first one's:
 
@@ -107,6 +115,78 @@ Each broken rule is an error naming it:
 }
 ```
 
+### Examples
+
+Typical uses, each labeled with its rules; the comments give what the
+interpreter logs:
+
+```temper
+@data class Point(x: Int, y: Int, label: String? = null) { // S7: public
+  public norm1(): Int { x + y }                            // S9
+}
+let p = new Point(1, 2, "a");
+let moved = { ...p, x: p.x + 10 };            // S1: y and label from p
+let unlabeled: Point = { ...p, label: null }; // S1, S5
+console.log("${moved.x} ${moved.y} ${moved.label ?? "-"} ${moved.norm1()}");
+console.log("${unlabeled.label ?? "-"}");
+// logs: 11 2 a 13
+// logs: -
+
+let tell(n: Int): Int { console.log("${n}"); n }
+let make(): Point { console.log("old"); p }
+let r = { ...make(), y: tell(2), x: tell(1) }; // S2
+// logs: old, then 2, then 1
+
+let f(): Int throws Bubble { bubble() }
+let q = { ...p, x: f() orelse -1, y: f() orelse -2 }; // S6
+console.log("${q.x} ${q.y}");
+// logs: -1 -2
+
+@data class Bag(n: Int, items: ListBuilder<Int>) {}
+let a = new Bag(0, new ListBuilder<Int>());
+let b = { ...a, n: 1 }; // S3: a shallow copy
+b.items.add(5);
+console.log("${a.items.length}");
+// logs: 1
+```
+
+Errors, each followed by its message:
+
+```temper
+@data class Point(x: Int, y: Int) {}
+@data class Other(x: Int, y: Int) {}
+class Plain(public x: Int) {}
+let p = new Point(1, 2);
+
+let a = { x: 5, ...p };
+// S4: Only one spread, written first, is supported in an object literal for now
+let b = { ...new Plain(1) };
+// S4: Spreads need a @data class; Plain isn't one
+let c(pn: Point?): Point { { ...pn } }
+// S4: A spread needs a value of a class type, not Point?
+let d = { class: Other, ...p };
+// S4: A spread of Point builds Point, so class: may name only Point, not Other
+let e: Other = { ...p };
+// S4, S5: Cannot assign to Other from Point
+let f = { ...p, z: 3 };
+// S5: Point has no property `z`; did you mean `x`?
+let h = { ...p, color: 3 };
+// S5: Point has no property `color`; it has `x` and `y`
+let g = { ...p, x: "s" };
+// S5: Expected subtype of Int32, but got String
+
+@data class Hidden(private n: Int) {}
+// S7: @data class Hidden's property n must be public
+@data class Extra(n: Int) { public twice: Int = n * 2; }
+// S7: @data class Extra may declare only its constructor's properties and methods, not property twice
+@data class Reset(var n: Int? = 5) {}
+// S8: @data class Reset's property n can hold null, so any default must be null: rebuilding a Reset from its properties would turn its null into the default
+@data interface Face {}
+// S10: @data applies only to classes, not interface Face
+@connected @data class Hosted(n: Int) {}
+// S10: @data class Hosted can't be @connected
+```
+
 ## Implementation notes
 
 Worked out while building it, on the `object-spread` branch.
@@ -144,7 +224,7 @@ Worked out while building it, on the `object-spread` branch.
 ## Rationale
 
 - **Sugar for an object literal:** one meaning, one lowering, no new
-  runtime. Invariants hold because the constructor runs.
+  runtime, checked as the written-out literal is.
 - **`@data` required:** a spread reads properties by constructor
   parameter name, which is only reliable when the class promises its
   properties *are* its parameters. Alternatives:
