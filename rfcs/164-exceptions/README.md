@@ -21,7 +21,8 @@ Callers handle the error with `orelse` or `catch (e)`, or pass it on,
 marking each call that passes it on with `try`. Errors carry a message
 and a cause, and each backend shows them in its host's idiom. Bugs
 panic, and nothing in Temper catches a panic. `Bubble` is gone. The
-[Specification](#specification) gives the rules, S1 to S16.
+[Specification](#specification) gives the rules, S1 to S16, each
+with a name.
 
 ## Background
 
@@ -85,9 +86,13 @@ rethrown anyway, so it can just propagate.
 
 The cost is generic code: a function that takes a callback can't say
 "I fail when my callback does" without some way to talk about the
-callback's failure. Kotlin Temper's special cases come from lacking
-that: core's `forEach` is inlined so `bubble()` can escape it, there's an
-`asInt64Safe` twin, and `Bubble` type parameters have bugs
+callback's failure. Without one, each callback-taking function needs
+a special case: inlining so a failure can escape, or a second,
+non-failing twin.
+
+*Historical note:* Kotlin Temper had exactly these: core's `forEach`
+is inlined so `bubble()` can escape it, there's an `asInt64Safe` twin,
+and `Bubble` type parameters have bugs
 ([#108](https://github.com/temperlang/temper/issues/108),
 [#109](https://github.com/temperlang/temper/issues/109); see the
 [recommendation](tom/claude-recommendation.md#why-generics-decide-the-semantics)).
@@ -145,32 +150,64 @@ What host code sees for `sign`, from the backends' goldens (testkit
 ## Specification
 
 The rules are complete against Temper's `main`: every change the
-proposal makes is one of them. Each names its tests: settle cases in
-`crates/temper-frontend/tests/settle/` (`errors.cases` unless another
-file is named), `settle-std/`, and `settle-try/`, and parse cases in
-`crates/temper-syntax/tests/`, quoted by name; testkit programs
-(`crates/temper-be-testkit/programs/`), run on every backend; funtests
-(`crates/temper-funtests/cases/`); and Rust tests by name, as the
-CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
+proposal makes is one of them. Each has a number, for reading order,
+and a name, which stays put when rules are added or reordered: cite
+rules by name, as S5 `try-marks-propagation`. Each names its tests:
+settle cases in `crates/temper-frontend/tests/settle/` (`errors.cases`
+unless another file is named), `settle-std/`, and `settle-try/`, and
+parse cases in `crates/temper-syntax/tests/`, quoted by name; testkit
+programs (`crates/temper-be-testkit/programs/`), run on every backend;
+funtests (`crates/temper-funtests/cases/`); and Rust tests by name, as
+the CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 [Implementation notes](#implementation-notes).
+
+The examples run as one file, `main.temper`, after these declarations.
+Comments give what the interpreter logs, or, after a line that's an
+error, its message:
+
+```temper
+sealed interface SignError extends Error {}
+class BadSign(public text: String) extends SignError {}
+class EmptyText extends SignError {}
+let sign(text: String): Int throws SignError {
+  if (text.isEmpty) { throw new EmptyText(); }
+  if (text == "+") { return 1; }
+  if (text == "-") { return -1; }
+  throw new BadSign(text)
+}
+```
 
 ### Errors
 
-- **S1. Error types.** An error type is a class, or a sealed interface,
-  under one of its library's *roots*: sealed interfaces that extend
-  core's `Error` itself, as `sealed interface LookupError extends Error
-  {}`. A library may have several roots. A class extends a root, or a
-  sealed interface under one, never `Error` itself. An error type has
-  no type parameters, and extends exactly one error type, of its own
-  library. An exported function's error type must be exported too,
-  though an exported sealed error type may have unexported classes.
-  Core's error types are under its root `CoreError` (S3).
+- **S1. Error types** (`error-types`). An error type is a class, or a
+  sealed interface, under one of its library's *roots*: sealed
+  interfaces that extend core's `Error` itself, as `sealed interface
+  LookupError extends Error {}`. A library may have several roots. A
+  class extends a root, or a sealed interface under one, never `Error`
+  itself. An error type has no type parameters, and extends exactly one
+  error type, of its own library. An exported function's error type
+  must be exported too, though an exported sealed error type may have
+  unexported classes. Core's error types are under its root `CoreError`
+  (S3 `core-std-errors`).
+
+  ```temper
+  sealed interface Positioned extends SignError { public get position(): Int; }
+  class At(public position: Int) extends Positioned {}
+  class Direct extends Error {}
+  // Class Direct can't extend Error itself; declare a root to extend, a sealed interface that does, as `sealed interface MyError extends Error {}`
+  interface Loose extends Error {}
+  // Interface Loose extends Error, so it must be sealed
+  class Box<T>(public t: T) extends SignError {}
+  // Cannot introduce type parameters in sealed subtype Box
+  // Error type Box can't have type parameters
+  ```
 
   *Tests:* "error types: non-generic, sealed interfaces, one root each",
   "sealed error types", "core's error types: MissingKey under CoreError,
   joined with others' by their roots", "an export's error type must be
   exported too"; testkit `declared-errors`.
-- **S2. Every error has a `message` and a `cause`.**
+- **S2. Every error has a `message` and a `cause`**
+  (`message-and-cause`).
   - `message` is a `String`: by default the type's name in lowercase
     words, then its public fields, not getters, as `(name: value, …)`,
     with an error shown by its run-time type's name and a list as
@@ -184,12 +221,30 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
     first thrown, and an error made in a function the handler calls has
     its own. Every target decides this statically, from the `throw`'s
     operand.
+
+    ```temper
+    class Unsigned(public text: String) extends SignError {}
+    class Odd extends SignError {
+      public get message(): String { "odd one" }
+    }
+    let signOf(text: String): Int throws SignError {
+      sign(text) orelse throw new Unsigned(text)
+    }
+    signOf("x") catch (e) { console.log("${e.message}; caused by ${e.cause?.message ?? "nothing"}"); 0 };
+    // logs: unsigned (text: x); caused by bad sign (text: x)
+    console.log("${new EmptyText().message}, ${new Odd().message}");
+    // logs: empty text, odd one
+    class Caused extends SignError { public cause: Error? = null; }
+    // Caused can't declare cause; an error's cause is set only where it's thrown in a handler
+    ```
+
   - An error that nothing handles ends the run, saying its type, its
-    message, where it was thrown, and the same for each cause:
+    message, where it was thrown, and the same for each cause. A
+    module-level `signOf("x");` after the example above ends it so:
 
     ```
-    Failed with LookupFailed: lookup failed (name: zz), at a.temper:21:23
-    caused by NotFound: not found (key: zz), at a.temper:6:3
+    Failed with Unsigned: unsigned (text: x), at main.temper:15:21
+    caused by BadSign: bad sign (text: x), at main.temper:8:3
     ```
 
   *Tests:* "an error's message is a String, and its cause is the
@@ -203,14 +258,14 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
   `js_stack_traces_point_at_temper`, `cpp_stack_traces`,
   `lua_stack_traces`, `rust_uncaught_errors`, and
   `csharp_stack_traces`.
-- **S3. Core's and std's errors.**
+- **S3. Core's and std's errors** (`core-std-errors`).
   - Core's, under `CoreError`: conversions (`toInt32`, `toFloat64`, and
     the like, std/json's `asInt32` and the like too) throw
     `ParseError`; `Mapped.get` (`m[k]`) and `MapBuilder.remove` throw
     `MissingKey`; `String.fromCodePoint`, `String.fromCodePoints`, and
     `StringBuilder.appendCodePoint` throw `InvalidCodePoint`; `await`
     throws `BrokenPromise` and `Generator.next()` `BrokenGenerator`
-    (S15).
+    (S15 `boundary-wrapping`).
   - std's, under their own roots: `Date`'s constructor and
     `Date.fromIsoString` throw `TemporalError` (`InvalidDate`,
     `InvalidIsoDate`); std/json's parsing throws `JsonSyntaxError`, and
@@ -219,9 +274,16 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
     `JsonShapeError`. Regex `find` gives `Match?`: not finding a match
     isn't an error.
   - None echoes its input, which may be large or secret. Core's have no
-    fields, and say what's wrong: `invalid Int32`, `missing key`.
-    JSON's have a `problem` that describes the text, never quotes it:
-    `json syntax error (problem: Expected JSON value)`.
+    fields, and say what's wrong. JSON's have a `problem` that
+    describes the text, never quotes it: `json syntax error (problem:
+    Expected JSON value)`.
+
+  ```temper
+  let n = "4x".toInt32() catch (e) { console.log(e.message); 0 };
+  // logs: invalid Int32
+  let v = new MapBuilder<String, Int>()["k"] catch (e) { console.log(e.message); 0 };
+  // logs: missing key
+  ```
 
   *Tests:* `run.cases`' "conversions throw ParseError, saying what they
   wanted, not the input" and "core's errors have no fields, and say
@@ -234,28 +296,39 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 
 ### Throwing
 
-- **S4. One type per `throws`.** A function's result may say `throws
-  E`, where `E` is one error type, a type parameter bound by `Error`
-  (S14), or `Never<…>` (it can't fail). No code writes `throws Error`,
-  std and tests included, and no function throws errors of several
-  libraries. A test with no result type throws what its body does,
-  which fails the test. Three patterns cover what a second type would:
+- **S4. One type per `throws`** (`one-type-per-throws`). A function's
+  result may say `throws E`, where `E` is one error type, a type
+  parameter bound by `Error` (S14 `error-parameters`), or `Never<…>`
+  (it can't fail). No code writes `throws Error`, std and tests
+  included, and no function throws errors of several libraries. A test
+  with no result type throws what its body does, which fails the test.
+  Three patterns cover what a second type would:
   - **A same-library root:** a function failing several ways declares
     the root or sealed interface over them (`throws SignError` for
     `BadSign` and `EmptyText`), and callers narrow with `when (e)`.
   - **Compose at the call site:** a caller of two libraries handles
-    both where the calls are, `catch (e)` binding their join (S6), and
-    narrows by root.
+    both where the calls are, `catch (e)` binding their join (S6
+    `typed-handlers`), and narrows by root.
   - **Wrap with a cause:** catch the other library's error and throw
     one of your own, which takes it as its cause: `lookup(name) orelse
     throw new LookupFailed(name)`.
+
+  ```temper
+  let parsed(s: String): Int throws SignError {
+    s.toInt32() orelse throw new BadSign(s)
+  }
+  let loose(): Int throws Error { 0 }
+  // Error is the root of error types; throws takes a class or sealed interface that extends it
+  let both(s: String): Int throws SignError { try s.toInt32() }
+  // Cannot throw ParseError from a function that throws SignError; catch it, and throw a SignError there if need be
+  ```
 
   *Tests:* "throws takes an error type or an error parameter", "an
   error parameter solved two ways is their join" (its "Cannot throw
   errors of several libraries" errors), `settle-std/testing.cases`' "no
   function may throw Error, the root"; testkit `errors-interop`,
   `sealed-whens`, and `test-assert-panics`.
-- **S5. What may fail, and `try`.**
+- **S5. What may fail, and `try`** (`try-marks-propagation`).
   - **Failing places** are `throw e` (`e` an `Error`), `await`, and
     each call, `new` included, of a function that may fail: `h(g(x))`
     has two. Each failing place's error must be the function's declared
@@ -283,7 +356,26 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
   - **A `try` over nothing that propagates** is accepted silently, so
     that removing `throws` from a function that no longer fails doesn't
     break its callers. A `try` right before `orelse` or `catch` is an
-    error (S16).
+    error (S16 `no-bubble`).
+
+  ```temper
+  let twice(a: String, b: String): Int throws SignError {
+    let n = try sign(a);
+    let m = try sign(a) + sign(b);
+    try do {
+      if (n > 0) { sign(b); }
+    }
+    n + m
+  }
+  let fine(): Int { try 1 }
+  let unmarked(a: String): Int throws SignError { sign(a) }
+  // This call may fail with SignError; write try before it (or handle it with orelse or catch)
+  let late(a: String): Int throws SignError { 1 + try sign(a) }
+  // `try` can't follow `+`: it covers all to its right, so write it before the whole expression, as in `try a + f()`, or put it in parentheses, as in `a + (try f())`
+  let counts = new MapBuilder<String, Int>();
+  let dec(k: String): Void throws MissingKey { try counts[k] -= 1; }
+  // try binds tighter than -=, so it can't start an assignment; write counts[k] = try counts[k] - 1, or try do { counts[k] -= 1; }
+  ```
 
   *Tests:* "throw takes an error", "an error needs its type in the
   function's throws", "errors are values", "a branch a constant
@@ -296,7 +388,8 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 
 ### Handling
 
-- **S6. Handlers check their types; joins keep their roots.**
+- **S6. Handlers check their types; joins keep their roots**
+  (`typed-handlers`).
   - `x orelse y` gives `y` for any error `x` throws; `x catch (e) { … }`
     binds it, typed as the join of what `x` may throw. `catch` without
     a binding is an error that points to `orelse`.
@@ -311,6 +404,27 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
   - No handler takes an `Error` of no known type, and **no handler ever
     catches a panic or a host's own exception**, on any backend.
 
+  ```temper
+  let a = sign("x") orelse 0;
+  let b = sign("") catch (e) {
+    when (e) {
+      is BadSign -> 1;
+      is EmptyText -> 2;
+    }
+  };
+  let c = (sign("x") catch (e) { 0 }) + 1;
+  console.log("${a} ${b} ${c}");
+  // logs: 0 2 1
+  let j = (sign("+") + "x".toInt32()) catch (e) { console.log(e.message); 0 };
+  // logs: invalid Int32 (e is the join of SignError and CoreError)
+  let d = sign("x") catch { 0 };
+  // `catch` needs a name in parentheses, as in `catch (e) { … }`; without one, use `orelse`, as in `f() orelse 0`
+  let f = sign("x") catch (e) { 0 } + 1;
+  // A `catch` block ends its expression; put the `catch` in parentheses to use its value
+  let r(e: Error): Int { do { throw e } orelse 0 }
+  // Can't handle Error itself, as a handler checks the types it catches; throw an error of a declared type
+  ```
+
   *Tests:* "an error class, thrown, propagated, and handled", "a catch
   binding has its operand's error type, the join of several", "a
   handler can't take Error itself", "catch needs something to handle",
@@ -320,18 +434,32 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
   `ValueError`), `orelse panic()`, a handler of several libraries'
   errors, and a generic call's handler, as a panic passes `host-errors`'
   "division by zero in a generic call".
-- **S7. No generic handlers yet.** A handler whose operand may throw an
-  error parameter is a compile error, bound or not; generic code
-  declares `throws E` and lets it pass.
+- **S7. No generic handlers yet** (`no-generic-handlers`). A handler
+  whose operand may throw an error parameter is a compile error, bound
+  or not; generic code declares `throws E` and lets it pass.
+
+  ```temper
+  let pass<E>(f: fn (): Int throws E): Int throws E { try f() }
+  let h<E>(f: fn (): Int throws E): Int { f() orelse -1 }
+  // Can't handle generic error type E yet; declare `throws E` and let it pass
+  ```
 
   *Tests:* "a handler can't take an error parameter yet" (`orelse`,
   `catch`, `do`, a join, a generic class, a generic call, `orelse
   panic()` and `orelse break`, a nested function literal, an `async`
   block, a generic method's own, a bounded one, and a generator body).
-- **S8. Handlers work across jumps and pauses, on every backend.** An
-  `orelse` or `catch` whose operand or block yields or awaits, nested,
-  in a loop, or around a `break`, and a `catch` whose block leaves its
-  loop, run everywhere.
+- **S8. Handlers work across jumps and pauses, on every backend**
+  (`handlers-across-jumps`). An `orelse` or `catch` whose operand or
+  block yields or awaits, nested, in a loop, or around a `break`, and a
+  `catch` whose block leaves its loop, run everywhere.
+
+  ```temper
+  for (let t of ["+", "x", "-"]) {
+    let n = sign(t) catch (e) { console.log(e.message); break };
+    console.log(n.toString());
+  }
+  // logs: 1, then bad sign (text: x)
+  ```
 
   *Tests:* testkit `error-jumps`, and `declared-errors` ("Handlers as
   statements, and in async blocks"); `run.cases`' "yield in nested
@@ -339,13 +467,29 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 
 ### Jumps and typing
 
-- **S9. `return`, `break`, and `continue` are expressions** of type
-  `Never`, as `panic()` is, so they fit wherever a value goes: `let n =
-  parse(s) orelse return null;`, `?? continue`, `orelse break`. A
-  `return`'s operand runs to the end of its statement or bracket, and a
-  comma can't follow it, so a `return` that isn't the last argument
-  needs parentheses: `f((y ?? return 0), 1)`. The same goes for `throw`
-  and `yield`.
+- **S9. Jumps are expressions** (`jumps-are-expressions`). `return`,
+  `break`, and `continue` are expressions of type `Never`, as `panic()`
+  is, so they fit wherever a value goes: `let n = parse(s) orelse
+  return null;`, `?? continue`, `orelse break`. A `return`'s operand
+  runs to the end of its statement or bracket, and a comma can't follow
+  it, so a `return` that isn't the last argument needs parentheses:
+  `f((y ?? return 0), 1)`. The same goes for `throw` and `yield`.
+
+  ```temper
+  let firstSign(texts: List<String>): Int? {
+    for (let t of texts) {
+      let n = sign(t) orelse continue;
+      return n;
+    }
+    null
+  }
+  let add(a: Int, b: Int): Int { a + b }
+  let early(y: Int?): Int { add((y ?? return 0), 1) }
+  console.log("${firstSign(["x", "-"]) ?? 0} ${early(null)}");
+  // logs: -1 0
+  let bad(y: Int?): Int { add(y ?? return 0, 1) }
+  // Put this `return` in parentheses: a comma here would be part of what it returns
+  ```
 
   *Tests:* `types.cases`' "return, break, and continue as values, typed
   Never" and "a comma after a return's operand is an error, and the
@@ -353,13 +497,21 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
   orelse and for … of bodies" and "?? and ?. evaluate their subject
   once"; the parser's "a comma after a return, throw, or yield's
   operand ends it, an error"; testkit `jump-values`.
-- **S10. Typing uses types, never values.** A nullable value is taken
-  where a non-null one is wanted only once flow narrows it (a null
-  check, `??`, an early exit, or a call that never returns, as
-  `test.fail`), even where it holds a constant: `take(c)` for `let c:
-  String? = "q"` is an error. `is` and `as` checks and a generic call's
-  type arguments are judged by static types alone, so `s is Int` for
-  `let s: AnyValue = "a"` judges an `AnyValue`.
+- **S10. Typing uses types, never values** (`types-not-values`). A
+  nullable value is taken where a non-null one is wanted only once flow
+  narrows it (a null check, `??`, an early exit, or a call that never
+  returns, as `test.fail`), even where it holds a constant. `is` and
+  `as` checks and a generic call's type arguments are judged by static
+  types alone, so `s is Int` for `let s: AnyValue = "a"` judges an
+  `AnyValue`.
+
+  ```temper
+  let take(s: String): String { s }
+  let c: String? = "q";
+  let m = take(c ?? "");
+  let n = take(c);
+  // Expected subtype of String, but got String?
+  ```
 
   *Tests:* `flow.cases`' "nullable locals stay nullable until narrowed"
   and "a nullable constant stays nullable until narrowed";
@@ -370,14 +522,22 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 
 ### Panics
 
-- **S11. Bugs panic; data errors are declared.** Integer division and
-  remainder by zero, a failing `as`, and an index out of bounds panic
-  (indices already do on `main`); `Float64` division follows IEEE 754.
-  A panic passes every handler and ends the program or fails the test.
-  `orelse panic()` keeps the error as the panic's cause.
-  `assertPanics` takes a block that can't throw, so anything leaving
-  it, a host's exception too, is a panic. Code with a compile error
-  panics where it runs.
+- **S11. Bugs panic; data errors are declared** (`bugs-panic`). Integer
+  division and remainder by zero, a failing `as`, and an index out of
+  bounds panic (indices already do on `main`); `Float64` division
+  follows IEEE 754. A panic passes every handler and ends the program
+  or fails the test. `orelse panic()` keeps the error as the panic's
+  cause. `assertPanics` takes a block that can't throw, so anything
+  leaving it, a host's exception too, is a panic. Code with a compile
+  error panics where it runs. Each of these lines, run alone, ends the
+  program with the panic's message:
+
+  ```temper
+  let n = [1, 2][5] orelse 0;
+  // panics: index 5 out of bounds for length 2
+  let k = sign("x") orelse panic();
+  // panics: panic(), caused by BadSign: bad sign (text: x), at main.temper:8:3
+  ```
 
   *Tests:* "a panic passes catch", "orelse panic() keeps the error as
   its cause", `run.cases`' "integer division by zero panics; Float64's
@@ -391,16 +551,34 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 
 ### Tests and tools
 
-- **S12. Tests fail for what they and their async work do.**
-  `test.fail(message)` records its message and ends the test as a
-  failure, which no handler catches; its result is `Never`, and
-  `assertHard` fails the same way. `assertPanics(message) { … }` fails
-  the test, saying "expected a panic" or `message`, unless its block
-  panics, and lets it go on. A test ends only once the async work it
-  started has run as far as it can, so an `assert`, a `fail`, or a
-  panic in an `async` block fails the test that started it. A test that
-  panics fails alone, with the panic's message, and the others still
-  run, on every backend and the interpreter.
+- **S12. Tests fail for what they and their async work do**
+  (`test-failures`). `test.fail(message)` records its message and ends
+  the test as a failure, which no handler catches; its result is
+  `Never`, and `assertHard` fails the same way. `assertPanics(message)
+  { … }` fails the test, saying "expected a panic" or `message`, unless
+  its block panics, and lets it go on. A test ends only once the async
+  work it started has run as far as it can, so an `assert`, a `fail`,
+  or a panic in an `async` block fails the test that started it. A test
+  that panics fails alone, with the panic's message, and the others
+  still run, on every backend and the interpreter.
+
+  ```temper
+  test("input is rejected") {
+    sign("x") catch (e) { assert(e is BadSign); 0 };
+  }
+  test("a bug panics") { test =>
+    test.assertPanics { [1, 2][5]; };
+  }
+  test("a block that doesn't panic fails") { test =>
+    test.assertPanics { sign("x") orelse 0; };
+  }
+  test("a panic fails its test alone") {
+    [1, 2][5];
+  }
+  // temper test: the first two pass; then
+  //   failed  a block that doesn't panic fails - expected a panic
+  //   failed  a panic fails its test alone - Panicked: index 5 out of bounds for length 2
+  ```
 
   *Tests:* `settle-std/testing.cases`' "Test.fail records its message
   and ends the test, past any orelse" and "a method whose result is
@@ -408,27 +586,36 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
   test that panics fails alone, saying why, and the others still run";
   testkit `test-fails`, `test-async`, `test-panics`, and
   `test-assert-panics`.
-- **S13. Failures point at Temper source.** An uncaught panic or error,
-  and a failed test's trace, name the `.temper` or `.temper.md` file
-  and line: JavaScript through source maps (`--enable-source-maps`),
-  and C++ and C# through `#line`. C++ and Lua programs print a stack
-  trace for an uncaught panic.
+- **S13. Failures point at Temper source** (`temper-source-traces`). An
+  uncaught panic or error, and a failed test's trace, name the
+  `.temper` or `.temper.md` file and line: JavaScript through source
+  maps (`--enable-source-maps`), and C++ and C# through `#line`. C++
+  and Lua programs print a stack trace for an uncaught panic.
 
   *Tests:* the CLI's `js_stack_traces_point_at_temper`,
   `cpp_stack_traces`, `csharp_stack_traces`, and `lua_stack_traces`.
 
 ### Generic code
 
-- **S14. Error parameters.** A type parameter after `throws` is bound
-  by `Error` and solved per call: to `Never<Error>` from a callback
-  that can't fail, so the call can't either, and to the join of
-  different arguments' errors. Core's methods that take callbacks
-  (`map`, `filter`, `reduce`, `join`, `sorted`, `sort`, `forEach`, and
-  `Mapped`'s `toListWith`) and std's `Regex.replace` are generic this
-  way:
+- **S14. Error parameters** (`error-parameters`). A type parameter
+  after `throws` is bound by `Error` and solved per call: to
+  `Never<Error>` from a callback that can't fail, so the call can't
+  either, and to the join of different arguments' errors. Core's
+  methods that take callbacks (`map`, `filter`, `reduce`, `join`,
+  `sorted`, `sort`, `forEach`, and `Mapped`'s `toListWith`) and std's
+  `Regex.replace` are generic this way:
 
   ```temper
   let mapAll<T, R, E>(xs: List<T>, f: fn (T): R throws E): List<R> throws E
+  ```
+
+  So `map` fails only where its callback does:
+
+  ```temper
+  let empties = ["a", ""].map { t => t.isEmpty };          // can't fail
+  let signs = ["+", "x"].map { t => try sign(t) } orelse []; // may throw SignError
+  console.log("${empties.length} ${signs.length}");
+  // logs: 2 0
   ```
 
   *Tests:* "an error parameter is bound by Error where it follows
@@ -441,15 +628,25 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 
 ### Boundaries
 
-- **S15. Promises and generators wrap what they deliver.** Each `await`
-  of a broken promise throws a new `BrokenPromise` whose cause is what
-  broke it: the `BrokenPromise` that `breakPromise()` made, or the
-  host's error. A generator body that may throw makes a `Generator<Y>`,
-  whose `next()` throws a `BrokenGenerator` caused by the body's error,
-  after which the generator is done. One that can't makes a
-  `SafeGenerator<Y>`, whose `nextSafe()` can't fail; such a body also
-  fits where one that makes a `Generator<Y>` is wanted. A panic or a
-  host's exception passes unwrapped.
+- **S15. Promises and generators wrap what they deliver**
+  (`boundary-wrapping`). Each `await` of a broken promise throws a new
+  `BrokenPromise` whose cause is what broke it: the `BrokenPromise`
+  that `breakPromise()` made, or the host's error. A generator body
+  that may throw makes a `Generator<Y>`, whose `next()` throws a
+  `BrokenGenerator` caused by the body's error, after which the
+  generator is done. One that can't makes a `SafeGenerator<Y>`, whose
+  `nextSafe()` can't fail; such a body also fits where one that makes a
+  `Generator<Y>` is wanted. A panic or a host's exception passes
+  unwrapped.
+
+  ```temper
+  let pb = new PromiseBuilder<String>();
+  async { (): GeneratorResult<Empty> extends GeneratorFn =>
+    pb.breakPromise();
+    console.log(await pb.promise catch (e) { "${e.message}, caused by ${e.cause?.message ?? "nothing"}" });
+  }
+  // logs: broken promise, caused by broken promise
+  ```
 
   *Tests:* "a generator may throw any error, which next passes on as a
   BrokenGenerator's cause", "a generator that may throw is no
@@ -464,13 +661,21 @@ CLI's (`crates/tempest/tests/cli.rs`). How it's built is in
 
 ### Removed
 
-- **S16. No `Bubble`.** `Bubble`, `bubble()`, and `throws Bubble` are
-  undeclared names, each saying how to migrate: declare an error type,
-  return `null`, or `panic()`. `try` and `catch` are reserved. `try`
-  binds tighter than `orelse` and `catch`, so a `try` that is their
-  left operand, as `try f() orelse 0`, covers nothing that propagates,
-  which is an error, decided from syntax alone; `try (f() orelse g())`
-  covers the fallback.
+- **S16. No `Bubble`** (`no-bubble`). `Bubble`, `bubble()`, and `throws
+  Bubble` are undeclared names, each saying how to migrate: declare an
+  error type, return `null`, or `panic()`. `try` and `catch` are
+  reserved. `try` binds tighter than `orelse` and `catch`, so a `try`
+  that is their left operand, as `try f() orelse 0`, covers nothing
+  that propagates, which is an error, decided from syntax alone; `try
+  (f() orelse g())` covers the fallback.
+
+  ```temper
+  let b(): Int { try (sign("x") orelse 2) }
+  let parse(s: String): Int throws Bubble { 0 }
+  // Bubble has not been declared; Bubble is gone: declare an error type and throw it (sealed interface MyError extends Error {}; throws MyError; throw new MyError()), return null, or panic() for a bug
+  let a(): Int throws SignError { try sign("x") orelse 1 }
+  // This try covers nothing that propagates, as the orelse handles its errors; remove try, or write try (x orelse y) to cover the fallback
+  ```
 
   *Tests:* "Bubble and bubble() are gone, with a message on how to
   migrate", "a try right before orelse or catch covers nothing that
@@ -549,26 +754,28 @@ fail, which helps most in languages whose compilers don't check it.
 
 ### The rules' limits
 
-- **Sealed roots, single inheritance, no type parameters (S1):** each
-  root becomes a host exception class, which hosts' exception classes
-  need, and lets a host user catch everything from one library, as
-  Python code catches `requests.RequestException`.
-- **One type per `throws` (S4):** host signatures and Rust's and C++'s
-  result types stay simple. In the six library migrations, the three
-  patterns covered every case, with one to four error types per
-  library.
-- **Required `try` (S5):** a reader sees which calls may leave the
-  function. Across the six libraries it took 468 marks, 351 in
-  Wherewith's parser, which `try do { … }` around dense functions takes
-  down to 112: precise by default, coarse by choice. Optional marks
-  would tell a reader nothing. Unlike Swift, `try` stops before
-  assignment, `orelse`, and `catch`, so a handler's own failure never
-  propagates unmarked.
-- **No generic handlers yet (S7):** hosts that erase an error parameter
-  can't check it, so a generic handler would also catch host exceptions
-  there ([generic handlers](tom/claude-generic-handlers.md)).
-- **Static causes (S2):** no runtime decides whether an error "has a
-  cause yet", and an explicit `from` can be added later.
+- **Sealed roots, single inheritance, no type parameters (S1
+  `error-types`):** each root becomes a host exception class, which
+  hosts' exception classes need, and lets a host user catch everything
+  from one library, as Python code catches `requests.RequestException`.
+- **One type per `throws` (S4 `one-type-per-throws`):** host signatures
+  and Rust's and C++'s result types stay simple. In the six library
+  migrations, the three patterns covered every case, with one to four
+  error types per library.
+- **Required `try` (S5 `try-marks-propagation`):** a reader sees which
+  calls may leave the function. Across the six libraries it took 468
+  marks, 351 in Wherewith's parser, which `try do { … }` around dense
+  functions takes down to 112: precise by default, coarse by choice.
+  Optional marks would tell a reader nothing. Unlike Swift, `try` stops
+  before assignment, `orelse`, and `catch`, so a handler's own failure
+  never propagates unmarked.
+- **No generic handlers yet (S7 `no-generic-handlers`):** hosts that
+  erase an error parameter can't check it, so a generic handler would
+  also catch host exceptions there ([generic
+  handlers](tom/claude-generic-handlers.md)).
+- **Static causes (S2 `message-and-cause`):** no runtime decides
+  whether an error "has a cause yet", and an explicit `from` can be
+  added later.
 
 ### Alternatives considered
 
@@ -594,7 +801,7 @@ fail, which helps most in languages whose compilers don't check it.
   collect: generics work unchanged, but every exception backend then
   needs a result class wherever one may be held.
 - **Several types per `throws`:** a union in signatures, which would
-  widen host signatures and Rust's and C++'s result types; S4's three
+  widen host signatures and Rust's and C++'s result types; S4 `one-type-per-throws`'s three
   patterns cover it.
 - **A catch-all join,** where errors of several libraries join to
   `Error` and any handler catches it: simpler, but such handlers caught
@@ -617,9 +824,10 @@ anything that retires the *Bubble* type. This proposal breaks existing
 code:
 
 - `Bubble`, `bubble()`, and `throws Bubble` are gone, each with a
-  message saying how to migrate (S16).
-- Core's and std's functions that bubbled throw typed errors (S3), and
-  their callers need `try` where errors propagate (S5); regex `find`
+  message saying how to migrate (S16 `no-bubble`).
+- Core's and std's functions that bubbled throw typed errors (S3
+  `core-std-errors`), and their callers need `try` where errors
+  propagate (S5 `try-marks-propagation`); regex `find`
   gives `Match?`, and `propertyValueOrBubble` is now
   `propertyValueOrThrow`.
 - Builtins that failed panic instead (integer division by zero, a failed
@@ -640,7 +848,8 @@ Some choices are compatible to change later and some aren't:
   an error today. Removing implicit causes later wouldn't be, since
   hosts see causes (`getCause()`, `InnerException`, `__cause__`).
 - Removing `throws` from a function that no longer fails is compatible,
-  since a `try` over nothing that propagates is accepted (S5).
+  since a `try` over nothing that propagates is accepted (S5
+  `try-marks-propagation`).
 - Changing the error an exported function can throw changes what host
   code catches or checks, on every backend; adding a variant isn't
   compatible in languages with exhaustive matching. Host-visible names
@@ -682,7 +891,7 @@ and Kelpto) migrated and passing their tests on all seven.
   JavaScript and Lua, Rust's `panic!`); division by zero is checked by
   the runtime, never left to a host's exception.
 - **Required `try`** is checked once errors are typed (`check_tried`,
-  and `check_useless_try` for S16). Code the compiler generates writes
+  and `check_useless_try` for S16 `no-bubble`). Code the compiler generates writes
   it too: `@json`'s decoders, with `try do` for sealed types. The
   keyword is one word in the compiler's syntax and builtins
   (`Operator::Try`, `Macro::Try`), so a rename is mechanical.
@@ -715,9 +924,12 @@ and Kelpto) migrated and passing their tests on all seven.
 1. **Bring the branch up to date** with `main`, with the docs drift
    fixed (the language docs still say `try` is optional in places).
 2. **Review and land it in themed parts,** each with its tests: the
-   rules that stand without declared errors (S9 to S13, and S11's
-   panics), then error types, handlers, and `try` (S1 to S8 and S16),
-   error parameters (S14), and the boundaries (S15).
+   rules that stand without declared errors (S9
+   `jumps-are-expressions` to S13 `temper-source-traces`, with S11
+   `bugs-panic`'s panics), then error types, handlers, and `try` (S1
+   `error-types` to S8 `handlers-across-jumps`, and S16 `no-bubble`),
+   error parameters (S14 `error-parameters`), and the boundaries (S15
+   `boundary-wrapping`).
 3. **Migrate the showcase libraries** from their declared-errors
    branches, and `throws Bubble` code elsewhere, with a rewriting tool
    for the mechanical part (`Bubble` to an error type, adding `try`).
@@ -736,21 +948,8 @@ every backend: `declared-errors`, `host-declared-errors`,
 `test-fails`, `test-async`, `test-panics`, and `test-assert-panics`.
 `error-async` is the pending spec of the open `Promise<T, E>` design,
 run nowhere yet. The six library migrations, passing their tests on
-all seven backends, are the integration test.
-
-```temper
-export let sign(text: String): Int throws SignError {
-  if (text.isEmpty) { throw new EmptyText(); }
-  …
-}
-
-test("input is rejected") {
-  sign("x") catch (e) { assert(e is BadSign); 0 };
-}
-test("a bug panics") {
-  test.assertPanics { ls[5]; }
-}
-```
+all seven backends, are the integration test. S12 `test-failures`
+shows tests of declared errors and panics.
 
 Chromarite's `Color.parse`, and what hosts see:
 
@@ -783,8 +982,8 @@ print `'not a color' fails to parse: unknown color name`.
 
 ## Open issues (if applicable)
 
-- **`try`'s spelling.** Required `try` (S5) is the rule; its spelling
-  may still change.
+- **`try`'s spelling.** Required `try` (S5 `try-marks-propagation`)
+  is the rule; its spelling may still change.
 - **Generic handlers,** through a reified "is this an `E`?" check
   ([RFC 670](../670-type-associated-operators/tom/claude-error-checks.md)),
   backward compatibly.
@@ -819,6 +1018,7 @@ print `'not a color' fails to parse: unknown color name`.
   tried with option 0, are worth considering on their own.
 - **Early users:** RFCs [663](../663-blobs/) and
   [664](../664-structs/) still use `throws Bubble`, and name future
-  errors (`InvalidUtf8`, `BinaryError`) that should follow S1.
+  errors (`InvalidUtf8`, `BinaryError`) that should follow S1
+  `error-types`.
 - Whether one type per `throws` and no generic handlers are the right
   first limits.

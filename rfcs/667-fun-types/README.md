@@ -28,7 +28,8 @@ interface with one `apply` method, is the only function type.
 Declared functions keep signatures, which are never written as types;
 a function value takes its `@fun` interface from where it stands, and
 converting between interfaces is explicit. The
-[Specification](#specification) gives the rules, F1 to F10.
+[Specification](#specification) gives the rules, F1 to F10, each with a
+name.
 
 
 ## Background
@@ -65,22 +66,25 @@ more explicitness, which fits how programmers think, would be welcome.
 A functional interface type has a name: a fun interface `Predicate<T>`
 takes a `T` and returns a `Boolean`, and can be the input type of many
 filtering and testing operations; core names a suite of them for
-everyday use (F3). Since it *is* an interface, our machinery for
-attaching metadata to signatures keeps working. It fits the SAM model,
-and other hosts that want nominal function-like values, and in Java it
-lets us remove a good deal of code.
+everyday use (F3 `core-role-names`). Since it *is* an interface, our
+machinery for attaching metadata to signatures keeps working. It fits
+the SAM model, and other hosts that want nominal function-like values,
+and in Java it lets us remove a good deal of code.
 
-Named types also avoid wrapping. Kotlin Temper's Java backend declared
-a SAM interface in each library's own package for each shape the JDK
-had none for, with names built from its types, such as `Int32PairInt32`
-or `StringStringStringProcedure`, so a function passed from one library
-to another was
-wrapped in the other's interface, though Temper saw one type. A named
-interface is the same Java type in every library, and its constraints
-(F1, F4) still let hosts with structural function types write it as
-one. (Kotlin itself shares one family, `Function0` to `Function22`, in
-its standard library: the generic family under
+Named types also avoid wrapping. A Java backend translating structural
+function types needs a SAM interface for each shape the JDK has none
+for. Declared in each library's own package, with a name built from
+its types, it differs from library to library, so a function passed
+from one library to another is wrapped in the other's interface, though
+Temper sees one type. A named interface is the same Java type in every
+library, and its constraints (F1 `only-fun-interfaces`, F4
+`strictly-nominal`) still let hosts with structural function types
+write it as one. (Kotlin itself shares one family, `Function0` to
+`Function22`, in its standard library: the generic family under
 [Rationale](#rationale)'s alternatives.)
+
+*Historical note:* Kotlin Temper's Java backend worked this way, with
+names such as `Int32PairInt32` and `StringStringStringProcedure`.
 
 ### How much code it touches
 
@@ -148,37 +152,61 @@ controversial, than arrow types that carry their own type parameters.
 ### Where the specification lands
 
 The specification below follows this proposal: declarations keep
-untranslated signatures (F1), and real types appear only for function
-values, the boxing above, which is F5 and F7, visible in tmpl, with
-generic functions specialized (F5) and tested on every backend.
+untranslated signatures (F1 `only-fun-interfaces`), and real types
+appear only for function values, the boxing above, which is F5
+`target-typed-values` and F7 `explicit-conversion`, visible in tmpl,
+with generic functions specialized (F5 `target-typed-values`) and
+tested on every backend.
 
 ## Specification
 
-Tests are settle cases in `crates/temper-frontend/tests/settle/`
-(`types.cases` unless named), parse cases in `crates/temper-syntax/tests/`,
-testkit programs in `crates/temper-be-testkit/programs/`, and Rust
-tests by crate and function.
+Each rule has a number, for reading order, and a name, which stays put
+when rules are added or reordered: cite rules by name, as F5
+`target-typed-values`. Tests are settle cases in
+`crates/temper-frontend/tests/settle/` (`types.cases` unless named),
+parse cases in `crates/temper-syntax/tests/`, testkit programs in
+`crates/temper-be-testkit/programs/`, and Rust tests by crate and
+function.
+
+The examples use these declarations. Comments give what the
+interpreter logs, or, after a line that's an error, its message:
+
+```temper
+@fun interface Pred(x: Int): Boolean; // the short form
+@fun interface Check {                // the long form
+  apply(y: Int): Boolean;
+}
+let isPos(x: Int): Boolean { x > 0 } // a signature, not a type
+let p: Pred = isPos;
+```
 
 ### Declaring
 
-- **F1. A `@fun` interface is the only function type,** short, `@fun
-  interface Pred(x: Int): Boolean;`, or long, with one `apply` method;
+- **F1. A `@fun` interface is the only function type**
+  (`only-fun-interfaces`). It has a short form, `@fun interface
+  Pred(x: Int): Boolean;`, and a long one, with one `apply` method;
   `export` goes before or after `@fun`. A bare `fn (Int): Boolean`
   where a type goes, a result's or a bound's too, is an error ("isn't a
-  type; use a @fun interface").
-  Declared functions and methods keep signatures, which source code
-  never writes as types. A `@fun` interface is an interface, not a
-  class, with one member, an abstract `apply` (no body), and no other
-  (so no `@json`); type parameters go on the interface, not `apply`,
-  which needn't use them all or in order (`Tagged<T>(x: Int): Int`,
-  `Flip<A, B>(b: B): A`); `apply` has no optional parameters and may
-  `throws Bubble`. It extends nothing, and nothing extends it. Its
-  values are `AnyValue`s, as every value is, but no `is` or `as`, nor a
-  `when`'s `is`, names it, so none gets one back from an `AnyValue`, not
-  even from `Pred?` (use `!= null`). Its signature never
-  reaches the interface itself, directly, through other `@fun`
-  interfaces, or through type arguments (`List<Rec>`); through a class
-  is fine. Each breach is an error.
+  type; use a @fun interface"). Declared functions and methods keep
+  signatures, which source code never writes as types. A `@fun`
+  interface is an interface, not a class, with one member, an abstract
+  `apply` (no body), and no other (so no `@json`); type parameters go
+  on the interface, not `apply`, which needn't use them all or in order
+  (`Tagged<T>(x: Int): Int`, `Flip<A, B>(b: B): A`); `apply` has no
+  optional parameters and may `throws Bubble`. It extends nothing, and
+  nothing extends it. Its values are `AnyValue`s, as every value is,
+  but no `is` or `as`, nor a `when`'s `is`, names it, so none gets one
+  back from an `AnyValue`, not even from `Pred?` (use `!= null`). Its
+  signature never reaches the interface itself, directly, through other
+  `@fun` interfaces, or through type arguments (`List<Rec>`); through a
+  class is fine. Each breach is an error.
+
+  ```temper
+  let all(f: fn (Int): Boolean): Void {}
+  // `fn (Int): Boolean` isn't a type; use a @fun interface
+  let b = p is Pred;
+  // @fun interfaces cannot be targeted with is or as runtime type checks, because backends may make them plain function types: <[Pred]> from Pred
+  ```
 
   *Tests:* "bare function types are errors", "named @fun interfaces are
   nominal", "@fun interfaces keep Kotlin Temper's rules for them", "only
@@ -189,17 +217,26 @@ tests by crate and function.
   Pred"; temper-frontend `fun_interface_export_either_order`; testkit
   `functions` (`AnyValue`s; type parameters out of order, unused, and
   bounded).
-- **F2. A `@fun` value's only member is `apply`:** `p(x)` calls it, and
-  `p.apply(x)` means exactly `p(x)`. Anything else, `p.toString()`,
-  `p == q`, or `p.apply` uncalled, is an error ("use `p`" for the last).
-  A string template shows each part by its `toString()`, checked as that
-  call is, so `"${p}"` is the same error, as is a part of any type
-  without one.
+- **F2. A `@fun` value's only member is `apply`** (`only-apply`). `p(x)`
+  calls it, and `p.apply(x)` means exactly `p(x)`. Anything else,
+  `p.toString()`, `p == q`, or `p.apply` uncalled, is an error ("use
+  `p`" for the last). A string template shows each part by its
+  `toString()`, checked as that call is, so `"${p}"` is the same error,
+  as is a part of any type without one.
+
+  ```temper
+  console.log("${p(1)} ${p.apply(-1)}");
+  // logs: true false
+  let s = p.toString();
+  // Pred is a @fun interface, whose only member is apply, not toString
+  let pa: Pred = p.apply;
+  // p.apply is only called, as p.apply(…); for the function itself, use `p`
+  ```
 
   *Tests:* "p.apply(x) is p(x)", "a @fun value has no other members",
   "a template's part shows by its toString, as a call of it does".
-- **F3. Core names the roles callbacks play**
-  (`lib/core/functions.temper.md`), and core's and std's members use
+- **F3. Core names the roles callbacks play** (`core-role-names`), in
+  `lib/core/functions.temper.md`, and core's and std's members use
   them:
 
   ```temper
@@ -219,45 +256,58 @@ tests by crate and function.
   fits, core and std declare their own (std's `Replacer` and `TestFun`,
   core's private `GeneratorStep`), as libraries may.
 
+  ```temper
+  let words = [1, 2].map { n => "n${n}" }; // a Mapper<Int, String>
+  let show: Consumer<String> = fn (w) { console.log(w) };
+  show(words.join(",") { w => w });
+  // logs: n1,n2
+  let m: Mapper<Int, Void> = fn (x: Int): Void {};
+  // Void is only what a function returns, as f(): Void; it is never a value's type
+  // Type formal <R extends AnyValue> cannot bind to Void which does not fit upper bounds [AnyValue]
+  ```
+
   *Tests:* "core's role names are @fun interfaces"; temper-frontend
   `core_capabilities.rs`; temper-tmpl `core_fixture.rs`; testkit
   `functions`.
 
 ### Typing
 
-- **F4. Strictly nominal and invariant.** A value of one `@fun`
-  interface is never another's, whatever their shapes or type
-  arguments. No other type's value is a `@fun` value, not even a class
-  with a matching `apply`; a `@fun` value is a value of no other type
-  but `AnyValue`. The error suggests F7: "A Pred isn't a Check; to
-  convert it, write `Check(p)`", at the operand where one is a branch
-  of `if`, `when`, or `??`. `@overload` sets need no rule of their own:
-  a call names the member that fits it best, and hosts see only
-  members' own names, so members may differ only in `@fun` interfaces,
-  or in type arguments that some hosts erase.
+- **F4. Strictly nominal and invariant** (`strictly-nominal`). A value
+  of one `@fun` interface is never another's, whatever their shapes or
+  type arguments. No other type's value is a `@fun` value, not even a
+  class with a matching `apply`; a `@fun` value is a value of no other
+  type but `AnyValue`. The error suggests F7 `explicit-conversion`, at
+  the operand where one is a branch of `if`, `when`, or `??`.
+  `@overload` sets need no rule of their own: a call names the member
+  that fits it best, and hosts see only members' own names, so members
+  may differ only in `@fun` interfaces, or in type arguments that some
+  hosts erase.
+
+  ```temper
+  let c: Check = p;
+  // A Pred isn't a Check; to convert it, write `Check(p)`
+  ```
 
   *Tests:* "named @fun interfaces are nominal", "@fun interfaces are
   invariant, and their names convert between their instances",
   "overloads resolve by Temper's types, which hosts never see", "only an
   interface may be @fun".
 - **F5. A function value takes its `@fun` interface from where it
-  stands.** A
-  function literal (or trailing block), or a reference to a declared or
-  imported function or method, takes the interface wanted where it
-  stands, as `[]` or `null` does: a declared type, an assignment, an
-  object literal's property, a typed list, an argument, a conversion
-  (F7), and through `if` and `when` branches, a block's result, both
-  operands of `??`, and a call's own type wanted, which solves even a
-  bare `T` (`let p: Pred = keep(fn (x) { … })` for `keep<T>(x: T)`).
-  `Pred?` wanted means `Pred`. The interface must be known; its type
-  arguments may come from other arguments, explicit type arguments, the
-  type wanted, or the value itself (declared types, or a literal's body
+  stands** (`target-typed-values`). A function literal (or trailing
+  block), or a reference to a declared or imported function or method,
+  takes the interface wanted where it stands, as `[]` or `null` does: a
+  declared type, an assignment, an object literal's property, a typed
+  list, an argument, a conversion (F7 `explicit-conversion`), and
+  through `if` and `when` branches, a block's result, both operands of
+  `??`, and a call's own type wanted, which solves even a bare `T`
+  (`let p: Pred = keep(fn (x) { … })` for `keep<T>(x: T)`). `Pred?`
+  wanted means `Pred`. The interface must be known; its type arguments
+  may come from other arguments, explicit type arguments, the type
+  wanted, or the value itself (declared types, or a literal's body
   result: `ls.map { x => x.toString() }` solves `R`). Anything else is
   an error: an untyped `let` or `var` of a reference, as `let pf =
-  isPos;` ("pf needs a declared @fun interface type, since a function
-  reference has no type of its own"), unlike a literal's (F6); an
-  untyped `var` of a literal (F6); `AnyValue` wanted ("A function
-  literal needs a @fun interface type here, not AnyValue"); an untyped
+  isPos;`, unlike a literal's (F6 `literals-in-lets`); an untyped `var`
+  of a literal (F6 `literals-in-lets`); `AnyValue` wanted; an untyped
   list literal; or a parameter of bare type `T` that nothing else
   solves ("…needs a @fun interface type here: give it one, as in `let
   p: Predicate<Int> = …`").
@@ -279,7 +329,23 @@ tests by crate and function.
     (`id` as a `Mapper<String, String>` is `id<String>`), within an
     enclosing generic call too; given type arguments and bounds are
     checked; one left unsolved is an error. No function value is
-    generic (F6).
+    generic (F6 `literals-in-lets`).
+
+  ```temper
+  let keep(f: Pred, n: Int): Boolean { f(n) }
+  let id<T>(x: T): T { x }
+  let r1 = keep(fn (x) { x > 1 }, 3);    // x is Pred's Int
+  let r2 = keep(4) { x => x > 5 };       // a trailing block
+  let same: Mapper<String, String> = id; // id<String>
+  console.log("${r1} ${r2} ${same("s")}");
+  // logs: true false s
+  let a: AnyValue = isPos;
+  // isPos needs a @fun interface type here, not AnyValue
+  let tick: Consumer<Int> = isPos;
+  // Cannot assign to Consumer<Int32> (apply(item: Int32): Void) from a function of Int32 returning Boolean
+  let pf = isPos;
+  // pf needs a declared @fun interface type, since a function reference has no type of its own
+  ```
 
   *Tests:* "function literals and references take the @fun interface
   each place wants", "a function value takes its @fun interface from
@@ -299,20 +365,29 @@ tests by crate and function.
   goes to a @fun interface's parameter"; temper-frontend
   `imported_function_passed_to_filter`; testkit `generic-references`,
   `functions` (a `Void` literal's last value, pure and not).
-- **F6. A function literal in a `let` or `var`.** An untyped `let f =
-  fn (x: Int): Int { … }` declares a function, exactly as `let f(x:
-  Int): Int { … }` does, with the same requirements and its name `f`.
-  Only a literal does: an untyped `let` of a reference is an error
-  (F5). A typed `let p: Pred = fn …` holds a value, and its literal may
-  call itself by `p`. A `var` of a function needs a type ("v needs a
-  declared @fun interface type, since a function literal has no type of
-  its own"), and its literal
-  can't name the `var`, at module level too ("v has not been
-  declared"), since the `var` may hold another value by then. A generic
-  literal, `fn<T>(x: T): T { x }`, may only be an untyped `let`'s
-  value, which declares a generic function; anywhere else it's an
-  error ("A generic function literal can't be a value; give apply's
-  types instead").
+- **F6. A function literal in a `let` or `var`** (`literals-in-lets`).
+  An untyped `let f = fn (x: Int): Int { … }` declares a function,
+  exactly as `let f(x: Int): Int { … }` does, with the same requirements
+  and its name `f`. Only a literal does: an untyped `let` of a reference
+  is an error (F5 `target-typed-values`). A typed `let p: Pred = fn …`
+  holds a value, and its literal may call itself by `p`. A `var` of a
+  function needs a type, and its literal can't name the `var`, at
+  module level too ("v has not been declared"), since the `var` may
+  hold another value by then. A generic literal, `fn<T>(x: T): T { x
+  }`, may only be an untyped `let`'s value, which declares a generic
+  function; anywhere else it's an error.
+
+  ```temper
+  let fact = fn (n: Int): Int { // declares fact
+    if (n <= 1) { 1 } else { n * fact(n - 1) }
+  };
+  console.log("${fact(4)}");
+  // logs: 24
+  var v = fn (x: Int): Boolean { x > 0 };
+  // v needs a declared @fun interface type, since a function literal has no type of its own
+  let g: Pred = fn<T>(x: T): Boolean { true };
+  // A generic function literal can't be a value; give apply's types instead
+  ```
 
   *Tests:* "an untyped let of a literal declares a function" (called,
   referenced where a @fun interface is wanted, hoisted, exported, named
@@ -321,34 +396,55 @@ tests by crate and function.
   and at module level), "a generic function literal is only an untyped
   let's value", "a function literal needs a type wanted" (an untyped
   `var`); testkit `functions` (in methods too, reading the instance).
-- **F7. Converting is explicit.** `Check(p)` makes a `Check` of any
-  function value that fits it (F5), the only way between names; `Check
-  { y => y > 1 }` takes a trailing block. Its argument is a place that
-  wants a type like any other (F5), so a literal there takes `apply`'s
-  types through `if` and `when` branches and `??`'s operands, and each
-  branch is converted: `Check(pn ?? fn (x) { false })`. Type arguments
-  come from the type wanted, are given, or come from the value. It
-  takes one argument, never nullable (`Check(p)` of a `Pred?` is an
-  error); `new Check(p)` is an error suggesting `Check(p)`. Whether it
-  returns its argument is unspecified.
+- **F7. Converting is explicit** (`explicit-conversion`). `Check(p)`
+  makes a `Check` of any function value that fits it (F5
+  `target-typed-values`), the only way between names; `Check { y => y
+  > 1 }` takes a trailing block. Its argument is a place that wants a
+  type like any other (F5 `target-typed-values`), so a literal there
+  takes `apply`'s types through `if` and `when` branches and `??`'s
+  operands, and each branch is converted. Type arguments come from the
+  type wanted, are given, or come from the value. It takes one
+  argument, never nullable (`Check(p)` of a `Pred?` is an error); `new
+  Check(p)` is an error suggesting `Check(p)`. Whether it returns its
+  argument is unspecified.
+
+  ```temper
+  let c: Check = Check(p);
+  let big = Check { y => y > 1 };
+  console.log("${c(2)} ${big(1)}");
+  // logs: true false
+  let n = new Check(p);
+  // Cannot instantiate abstract type Check; to convert a function to it, write `Check(p)`
+  let toCheck(pn: Pred?): Check { Check(pn) }
+  // Expected subtype of a function of Int32 returning Boolean, but got Pred? (apply(x: Int32): Boolean)
+  ```
 
   *Tests:* "a @fun interface's name converts a function value to it"
   (a trailing block, a nullable value), "a conversion's argument takes
   the type wanted through branches"; temper-frontend
   `fun_interface_conversions`; testkit `functions`,
   `generic-references`.
-- **F8. `fn (…): R { … }` is a literal after an operator too:** a `:`
-  right after a closed `fn (…)` or `fn<T>(…)` group takes only that
-  group, so `m ?? fn (x: Int): Boolean { false }` needs no parentheses.
-  Where a type goes, it's still a bare function type (F1).
+- **F8. `fn (…): R { … }` is a literal after an operator too**
+  (`literal-after-operator`). A `:` right after a closed `fn (…)` or
+  `fn<T>(…)` group takes only that group, so `m ?? fn (x: Int): Boolean
+  { false }` needs no parentheses. Where a type goes, it's still a bare
+  function type (F1 `only-fun-interfaces`).
+
+  ```temper
+  let orZero(pn: Pred?): Check {
+    Check(pn ?? fn (x: Int): Boolean { x == 0 }) // converts each branch
+  }
+  console.log("${orZero(null)(0)}");
+  // logs: true
+  ```
 
   *Tests:* `parse/edge-cases.cases`' "a `:` right after `fn (...)` is
   its return type, even after an operator"; "a function literal after
   an operator"; testkit `functions`.
-- **F9. Tools show a `@fun` interface's shape** *(non-normative,
-  tooling)*: hovering one, or a value of one, shows its `apply` as a
-  literal is written, with the use's type arguments: `Predicate<T> = fn
-  (item: T): Boolean`.
+- **F9. Tools show a `@fun` interface's shape** (`tooling-shapes`)
+  *(non-normative, tooling)*. Hovering one, or a value of one, shows its
+  `apply` as a literal is written, with the use's type arguments:
+  `Predicate<T> = fn (item: T): Boolean`.
 
   *Tests:* temper-analysis `hover_shows_fun_interface_shapes`,
   `hover_on_a_fun_interface_valued_let`; temper-lsp
@@ -356,19 +452,19 @@ tests by crate and function.
 
 ### Hosts
 
-- **F10. Names reach hosts as each host writes functions,** so host code
-  passes its own functions and lambdas. Nominal typing is Temper's
-  only: host code may pass any function of the right host shape.
-  Host callbacks are trusted only to match their host type; they may
-  throw exceptions other than Temper's own. A call, `p(x)` or
-  `p.apply(x)`, is the host's function call, `p(x)`, except in Java,
-  which calls the interface's own method (`p.test(x)`, `k.apply(i)`).
-  There's no parameter limit. An `orelse` around a call of a function
-  that may bubble, `f(n) orelse -1`, also catches what a host's
-  function throws (JS and C# anything, Java a `RuntimeException`,
-  Python an `Exception`, Lua any error), so a host callback's own
-  failure becomes the fallback; how bubbles meet host exceptions is
-  [RFC 164](../164-exceptions/README.md)'s to settle.
+- **F10. Names reach hosts as each host writes functions**
+  (`host-function-types`), so host code passes its own functions and
+  lambdas. Nominal typing is Temper's only: host code may pass any
+  function of the right host shape. Host callbacks are trusted only to
+  match their host type; they may throw exceptions other than Temper's
+  own. A call, `p(x)` or `p.apply(x)`, is the host's function call,
+  `p(x)`, except in Java, which calls the interface's own method
+  (`p.test(x)`, `k.apply(i)`). There's no parameter limit. An `orelse`
+  around a call of a function that may bubble, `f(n) orelse -1`, also
+  catches what a host's function throws (JS and C# anything, Java a
+  `RuntimeException`, Python an `Exception`, Lua any error), so a host
+  callback's own failure becomes the fallback; how bubbles meet host
+  exceptions is [RFC 164](../164-exceptions/README.md)'s to settle.
 
   | Host | Core's role names | `export @fun interface Tick(i: Int): Void;` |
   |---|---|---|
@@ -412,100 +508,42 @@ tests by crate and function.
   `fun_aliases_only_unclashed`, `fun_docs_read_as_signatures`;
   temper-be-rust `class-edges`.
 
-### Examples
-
-Typical uses, each labeled with its rules; the comments give what the
-interpreter logs:
-
-```temper
-@fun interface Pred(x: Int): Boolean; // F1: the short form
-@fun interface Check {                // F1: the long form
-  apply(y: Int): Boolean;
-}
-
-let isPos(x: Int): Boolean { x > 0 } // a signature, not a type
-let keep(p: Pred, n: Int): Boolean { p(n) }
-let id<T>(x: T): T { x }
-
-let p: Pred = isPos;                   // F5: a reference
-let r1 = keep(fn (x) { x > 1 }, 3);    // F5: x is Pred's Int
-let r2 = keep(4) { x => x > 5 };       // F5: a trailing block
-let ns: List<Int> = [1, 2];
-let words = ns.map { n => "n${n}" };   // F3, F5: a Mapper<Int, String>
-let c: Check = Check(p);               // F7: converting is explicit
-let same: Mapper<String, String> = id; // F5: id<String>
-let fact = fn (n: Int): Int {          // F6: declares fact
-  if (n <= 1) { 1 } else { n * fact(n - 1) }
-};
-let orZero(pn: Pred?): Check {         // F7, F8
-  Check(pn ?? fn (x: Int): Boolean { x == 0 })
-}
-console.log("${p(1)} ${p.apply(-1)} ${r1} ${r2} ${words.join(",") { w => w }}");
-// logs: true false true false n1,n2 (F2: p.apply(-1) is p(-1))
-console.log("${c(2)} ${same("s")} ${fact(4)} ${orZero(null)(0)}");
-// logs: true s 24 true
-```
-
-Errors, with the same `Pred`, `Check`, `isPos`, and `p`, each
-followed by its message:
-
-```temper
-let all(f: fn (Int): Boolean): Void {}
-// F1: `fn (Int): Boolean` isn't a type; use a @fun interface
-let s = p.toString();
-// F2: Pred is a @fun interface, whose only member is apply, not toString
-let pa: Pred = p.apply;
-// F2: p.apply is only called, as p.apply(…); for the function itself, use `p`
-let c: Check = p;
-// F4: A Pred isn't a Check; to convert it, write `Check(p)`
-let a: AnyValue = isPos;
-// F5: isPos needs a @fun interface type here, not AnyValue
-let tick: Consumer<Int> = isPos;
-// F5: Cannot assign to Consumer<Int32> (apply(item: Int32): Void) from a function of Int32 returning Boolean
-let pf = isPos;
-// F5: pf needs a declared @fun interface type, since a function reference has no type of its own
-var v = fn (x: Int): Boolean { x > 0 };
-// F6: v needs a declared @fun interface type, since a function literal has no type of its own
-let g: Pred = fn<T>(x: T): Boolean { true };
-// F6: A generic function literal can't be a value; give apply's types instead
-let n = new Check(p);
-// F7: Cannot instantiate abstract type Check; to convert a function to it, write `Check(p)`
-let toCheck(pn: Pred?): Check { Check(pn) }
-// F7: Expected subtype of a function of Int32 returning Boolean, but got Pred? (apply(x: Int32): Boolean)
-```
-
 ## Rationale
 
 - **Named, not `Fn`:** `Tokenizer` says what `fn (String, Int, Boolean):
   List<Token>?` doesn't, gives parameter names and docs one home, and
-  gives Java a chosen name, not `StringStringStringProcedure`. A family
+  gives Java a chosen name, not one built from its types. A family
   of `Fn0`, `Fn1`, … types in core, like .NET's `Func` or Kotlin's
   `Function0` to `Function22`, would put Temper's core types in every
   library's API, where Java users would meet them instead of their own
   idioms: Kotlin serves Kotlin code on the JVM first, but Temper's first
   aim is idiomatic libraries in each host. And a family stops at some
   arity, past which function types would fall back to per-library ones.
-- **Nominal, explicit conversion (F4, F7):** conversion allocates in
-  Java and C#, so it's visible; the study found two such sites, both
-  gone with F3. `Check(p)` reads as Go's `T(x)`.
-- **Sound fits, no subtypes (F1, F5):** C#, Rust, and C++ functions
-  have no variance or subtypes, and C# delegates implement no
-  interfaces. No interface's signature names itself (F1), since hosts'
-  type aliases can't refer to themselves.
-- **Only `apply` (F2):** hosts' functions share no other members;
-  `p.apply(x)` reads as Java's.
-- **A wanted type for every value (F5, F6):** hosts' lambdas need a
-  target type, as in Java and C#, and can't be generic. An untyped `let`
-  of a literal is the short form of a declared function, as Tom and
-  Mike intended. Early binding is what those hosts do. This is the boxing above, and statics and
-  exports, called directly, need no interface.
-- **`Void` names (F3):** hosts split them (C#'s `Action`, Java's
-  `Consumer`).
-- **F8:** by precedence, `m ?? fn (x: Int): R { … }` parsed as `(m ??
+- **Nominal, explicit conversion (F4 `strictly-nominal`, F7
+  `explicit-conversion`):** conversion allocates in Java and C#, so it's
+  visible; the study found two such sites, both gone with F3
+  `core-role-names`. `Check(p)` reads as Go's `T(x)`.
+- **Sound fits, no subtypes (F1 `only-fun-interfaces`, F5
+  `target-typed-values`):** C#, Rust, and C++ functions have no
+  variance or subtypes, and C# delegates implement no interfaces. No
+  interface's signature names itself (F1 `only-fun-interfaces`), since
+  hosts' type aliases can't refer to themselves.
+- **Only `apply` (F2 `only-apply`):** hosts' functions share no other
+  members; `p.apply(x)` reads as Java's.
+- **A wanted type for every value (F5 `target-typed-values`, F6
+  `literals-in-lets`):** hosts' lambdas need a target type, as in Java
+  and C#, and can't be generic. An untyped `let` of a literal is the
+  short form of a declared function, as Tom and Mike intended. Early
+  binding is what those hosts do. This is the boxing above, and statics
+  and exports, called directly, need no interface.
+- **`Void` names (F3 `core-role-names`):** hosts split them (C#'s
+  `Action`, Java's `Consumer`).
+- **A literal after an operator (F8 `literal-after-operator`):** without
+  it, ordinary precedence reads `m ?? fn (x: Int): R { … }` as `(m ??
   fn (x: Int)): R { … }`.
-- **Hosts (F10):** .NET advises `Func` and `Action`; Java's APIs take
-  primitive interfaces, but only directly, since a list's would be
-  copied.
+- **Hosts (F10 `host-function-types`):** .NET advises `Func` and
+  `Action`; Java's APIs take primitive interfaces, but only directly,
+  since a list's would be copied.
 - **Alternatives:** a generic `Fn` family in core (above; two kinds of
   function type), or structural types only (no chosen names in Java, no
   home for metadata).
@@ -515,9 +553,12 @@ let toCheck(pn: Pred?): Check { Check(pn) }
 Code with bare function types, such as `fn (Int): Boolean` as a
 parameter's type, no longer compiles; each needs a `@fun` interface,
 mostly core's role names. In core, std, docs, tests, and the showcase
-libraries, that was 14 types in three libraries. Kotlin Temper also
-accepted structural and unsound fits, extending a functional interface,
-and untyped `var`s of literals, and parsed F8's form the old way.
+libraries, that was 14 types in three libraries.
+
+*Historical note:* Kotlin Temper also accepted structural and unsound
+fits, extending a functional interface, and untyped `var`s of literals,
+and parsed F8 `literal-after-operator`'s form the old way, so code
+written for it may need those changes too.
 
 ## Implementation
 
