@@ -205,7 +205,8 @@ let sign(text: String): Int throws SignError {
   *Tests:* "error types: non-generic, sealed interfaces, one root each",
   "sealed error types", "core's error types: MissingKey under CoreError,
   joined with others' by their roots", "an export's error type must be
-  exported too"; testkit `declared-errors`.
+  exported too"; temper-frontend's `error_roots_belong_to_their_library`;
+  testkit `declared-errors`.
 - **S2. Every error has a `message` and a `cause`**
   (`message-and-cause`).
   - `message` is a `String`: by default the type's name in lowercase
@@ -216,10 +217,14 @@ let sign(text: String): Int throws SignError {
     else by that name.
   - `cause` is an `Error?`, which no error type declares. `throw new
     E(…)` written in a handler, a `catch` block or an `orelse`
-    fallback, takes the error being handled as its cause. Throwing an
-    error that already exists never changes its cause, nor where it was
-    first thrown, and an error made in a function the handler calls has
-    its own. Every target decides this statically, from the `throw`'s
+    fallback, takes the error being handled as its cause: a `throw` in
+    the handler's own function, a `for … of` body included, but not in
+    a function literal written there, which is a function of its own;
+    where handlers nest, the innermost's. A `throw` after an `await` or
+    a `yield` in the handler takes it too. Throwing an error that
+    already exists never changes its cause, nor where it was first
+    thrown, and an error made in a function the handler calls has its
+    own. Every target decides this statically, from the `throw`'s
     operand.
 
     ```temper
@@ -254,7 +259,8 @@ let sign(text: String): Int throws SignError {
   message, where it was thrown, and its causes"; testkit
   `declared-errors` ("Messages"), `host-declared-errors` ("Cause" and
   "Own message"), `panic-causes` ("Uncaught error rethrown"),
-  `errors-interop`, and `error-causes` ("Causes"); the CLI's
+  `errors-interop`, `error-causes` ("Causes" and "Whose handler"), and
+  `error-generators` ("A cause after an await"); the CLI's
   `js_stack_traces_point_at_temper`, `cpp_stack_traces`,
   `lua_stack_traces`, `rust_uncaught_errors`, and
   `csharp_stack_traces`.
@@ -320,13 +326,14 @@ let sign(text: String): Int throws SignError {
   let loose(): Int throws Error { 0 }
   // Error is the root of error types; throws takes a class or sealed interface that extends it
   let both(s: String): Int throws SignError { try s.toInt32() }
-  // Cannot throw ParseError from a function that throws SignError; catch it, and throw a SignError there if need be
+  // This call may fail with ParseError, but this function throws SignError; handle it with orelse or catch, and throw a SignError there if need be
   ```
 
   *Tests:* "throws takes an error type or an error parameter", "an
   error parameter solved two ways is their join" (its "Cannot throw
   errors of several libraries" errors), `settle-std/testing.cases`' "no
-  function may throw Error, the root"; testkit `errors-interop`,
+  function may throw Error, the root"; temper-frontend's
+  `tests_may_throw_any_error`; testkit `errors-interop`,
   `sealed-whens`, and `test-assert-panics`.
 - **S5. What may fail, and `try`** (`try-marks-propagation`).
   - **Failing places** are `throw e` (`e` an `Error`), `await`, and
@@ -336,6 +343,11 @@ let sign(text: String): Int throws SignError {
     handles it. Nothing is folded first: a call of constants that may
     fail is a failing place, and so is one in a branch a constant
     condition rules out. `throw x` always evaluates `x`.
+  - **A constructor runs its class's instance field initializers,**
+    so its `throws` governs them, and they need `try` as its body
+    does; a class without a constructor of its own can't fail, in its
+    fields' initializers or its parameters' defaults. A function's
+    parameters' defaults are its own, as its body is.
   - **`try` marks propagation.** Each failing place but `throw` whose
     error leaves its function, not handled by an `orelse` or `catch`
     around it, is marked `try`, written before it or before an
@@ -383,8 +395,12 @@ let sign(text: String): Int throws SignError {
   `settle-try/require-try.cases` (all of it); temper-frontend's
   `try_is_required` (a library and std, which it imports) and
   `assert_sees_through_try` (`assert(try a == b)` keeps assert's
-  message); testkit `error-jumps`, and `panic-causes` ("Panic in orelse
-  whose body throws and jumps").
+  message); "instance fields' initializers are part of the constructor,
+  which its throws governs"; the parser's "try covers the whole
+  expression to its right", "try ends at a comma, so arguments each take
+  one", "try inside orelse, and orelse after try", "try then catch", and
+  "try can't follow an operator: it takes the operand's place, with an
+  error"; testkit `error-jumps`.
 
 ### Handling
 
@@ -428,12 +444,13 @@ let sign(text: String): Int throws SignError {
   *Tests:* "an error class, thrown, propagated, and handled", "a catch
   binding has its operand's error type, the join of several", "a
   handler can't take Error itself", "catch needs something to handle",
-  "catch is an expression wherever orelse is"; testkit
-  `host-exceptions` ("Specific handler") and `host-error-tests`, whose
-  host exception passes a handler of `ParseError` (Python's is a
-  `ValueError`), `orelse panic()`, a handler of several libraries'
-  errors, and a generic call's handler, as a panic passes `host-errors`'
-  "division by zero in a generic call".
+  "catch is an expression wherever orelse is", "catch binds tighter than
+  orelse, and chains to the left"; the parser's "catch binds tighter than
+  orelse, and chains to the left"; testkit `host-error-tests`, whose host
+  exception passes a handler of the type it declares, of `ParseError`
+  (Python's is a `ValueError`), `orelse panic()`, a handler of several
+  libraries' errors, and a generic call's handler, as a panic passes
+  `host-errors`' "division by zero in a generic call".
 - **S7. No generic handlers yet** (`no-generic-handlers`). A handler
   whose operand may throw an error parameter is a compile error, bound
   or not; generic code declares `throws E` and lets it pass.
@@ -544,7 +561,9 @@ let sign(text: String): Int throws SignError {
   gives IEEE 754's results", `names.cases`' "an error panics where it
   runs, which orelse doesn't catch", `settle-std/testing.cases`'
   "assertPanics' block can't throw an error"; testkit `panics`,
-  `panic-causes`, `test-assert-panics`, `test-panics`,
+  `panic-causes` (its "Panic in orelse whose body throws and jumps" a
+  `throw`'s error as the panic's cause), `test-assert-panics`,
+  `test-panics`,
   `host-error-tests`, and `host-errors`, whose "division by zero",
   "remainder by zero", and "failed cast" pin each runtime's message
   (Rust's in its own words).
@@ -609,7 +628,9 @@ let sign(text: String): Int throws SignError {
   let mapAll<T, R, E>(xs: List<T>, f: fn (T): R throws E): List<R> throws E
   ```
 
-  So `map` fails only where its callback does:
+  A generic class's constructor may throw one of its class's type
+  parameters, solved per `new` as a generic function's call is. So
+  `map` fails only where its callback does:
 
   ```temper
   let empties = ["a", ""].map { t => t.isEmpty };          // can't fail
@@ -621,8 +642,9 @@ let sign(text: String): Int throws SignError {
   *Tests:* "an error parameter is bound by Error where it follows
   throws", "error parameters solve to declared errors", "an error
   parameter solved two ways is their join", "core's functions that take
-  callbacks fail as their callbacks do", `types.cases`' "error
-  parameters solved per call", `settle-std/regex.cases`' "replace passes
+  callbacks fail as their callbacks do", "a generic class's constructor
+  fails as its new call solves it", `types.cases`' "error parameters
+  solved per call", `settle-std/regex.cases`' "replace passes
   on what its callback throws, and can't fail where its callback can't";
   testkit `error-params`.
 
@@ -664,7 +686,9 @@ let sign(text: String): Int throws SignError {
 - **S16. No `Bubble`** (`no-bubble`). `Bubble`, `bubble()`, and `throws
   Bubble` are undeclared names, each saying how to migrate: declare an
   error type, return `null`, or `panic()`. `try` and `catch` are
-  reserved. `try` binds tighter than `orelse` and `catch`, so a `try`
+  reserved: neither names a declaration, a parameter, or an
+  assignment's target, though after a dot they're members' names, as
+  `promise.catch`. `try` binds tighter than `orelse` and `catch`, so a `try`
   that is their left operand, as `try f() orelse 0`, covers nothing
   that propagates, which is an error, decided from syntax alone; `try
   (f() orelse g())` covers the fallback.
@@ -675,11 +699,14 @@ let sign(text: String): Int throws SignError {
   // Bubble has not been declared; Bubble is gone: declare an error type and throw it (sealed interface MyError extends Error {}; throws MyError; throw new MyError()), return null, or panic() for a bug
   let a(): Int throws SignError { try sign("x") orelse 1 }
   // This try covers nothing that propagates, as the orelse handles its errors; remove try, or write try (x orelse y) to cover the fallback
+  let catch = 1;
+  // `catch` is reserved, so it can't be a name; choose another
   ```
 
   *Tests:* "Bubble and bubble() are gone, with a message on how to
   migrate", "a try right before orelse or catch covers nothing that
-  propagates".
+  propagates"; the parser's "try and catch are reserved, so they can't
+  be names".
 
 - **S17. No hidden failures** (`no-hidden-failures`). A member that
   Temper calls with no call written can't declare `throws`: a getter
@@ -691,8 +718,10 @@ let sign(text: String): Int throws SignError {
   operators Temper later lets types define fall under this rule too.
 
   ```temper
-  class Gauge { public set percent(v: Int): Void throws RangeError { … } }
+  class Gauge { public set percent(v: Int): Void throws SignError {} }
   // A setter can't declare throws, as a property assignment has no call to mark with try; use a method, as setPercent(v)
+  class Reading { public get level(): Int throws SignError { 0 } }
+  // A getter can't declare throws, as a property read has no call to mark with try; use a method, as getLevel()
   ```
 
   Options considered, should the rule need loosening:
@@ -973,10 +1002,9 @@ every backend: `declared-errors`, `host-declared-errors`,
 `error-jumps`, `sealed-whens`, `panics`, `panic-causes`,
 `host-exceptions`, `host-error-tests`, `host-errors`, `jump-values`,
 `test-fails`, `test-async`, `test-panics`, and `test-assert-panics`.
-`error-async` is the pending spec of the open `Promise<T, E>` design,
-run nowhere yet. The six library migrations, passing their tests on
-all seven backends, are the integration test. S12 `test-failures`
-shows tests of declared errors and panics.
+The six library migrations, passing their tests on all seven backends,
+are the integration test. S12 `test-failures` shows tests of declared
+errors and panics.
 
 Chromarite's `Color.parse`, and what hosts see:
 
@@ -1017,7 +1045,6 @@ print `'not a color' fails to parse: unknown color name`.
 - **`Promise<T, E>` and `Generator<Y, E>`,** which need default type
   arguments: compatible if the defaults are today's errors and `E` is
   never inferred where it isn't written.
-- **`error case`** declarations, parsed but reported as not supported.
 - **Mapping core's errors to hosts' standard ones** beyond Python's, as
   Java's `NoSuchElementException` and C#'s `KeyNotFoundException` for
   `MissingKey`.
