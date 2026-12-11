@@ -111,7 +111,7 @@ of the contract (Q1).
 | A panic becomes an error, or back | Bl | Bl | Different handling and host exception types |
 | **Decorators** | | | |
 | Add a property to an `@auto("==")` class | Bh | Bh | `==` compares it too |
-| Add a property to `@data` | C | C | Needs a default; spreads copy it (#694) |
+| Add a property to `@data` | C | Bl | Needs a default; spreads copy it (#694). Host: last and defaulted keeps positional callers working except Rust's; anywhere else breaks them (N5) |
 | Add a property to `@json` | Bh | Bh | Old payloads decode only if it's nullable or defaulted; `@jsonName` changes are wire breaks |
 | Add or remove `@json`, `@data`, `@auto` | Bl | Bl | Generated members appear or vanish |
 | Add or remove `@connected` | C | Bh | Host code may differ in rounding, order, or errors |
@@ -149,6 +149,18 @@ of the contract (Q1).
 - **N4: the `when` message.** A `when` without `else` that no longer
   covers a sealed type reports "Cannot assign to Int32 from Void"; it
   should name the missing subtype (t1717).
+- **N5: new `@data` properties and host callers** (checked on #694's
+  goldens, 2026-12-11). A new last property with a default keeps
+  positional host callers working: Java and C++ get overloads, JS and
+  Lua accept missing trailing arguments, Python and C# have defaults.
+  Rust's constructors still take `None` for it, so they break. A new
+  property anywhere else, or without a default, breaks positional
+  callers everywhere; Python and C# named arguments, JS `.new`, and
+  Java's `Builder` still cope. The provisional host spread forms
+  (Java `toBuilder()`, JS `with(changes)`) pick new properties up, and
+  vanish if `@data` is removed, already a loud break in the table.
+  Host-facing work (RFC 676) could close the Rust gap and settle
+  positional versus named construction for data classes (O4).
 
 ## 2. Backend obligations
 

@@ -347,7 +347,9 @@ let sign(text: String): Int throws SignError {
     so its `throws` governs them, and they need `try` as its body
     does; a class without a constructor of its own can't fail, in its
     fields' initializers or its parameters' defaults. A function's
-    parameters' defaults are its own, as its body is.
+    parameters' defaults are its own, as its body is. Static fields'
+    initializers run as module-level code, so they need no `try`, and
+    a failure they don't handle ends the run.
   - **`try` marks propagation.** Each failing place but `throw` whose
     error leaves its function, not handled by an `orelse` or `catch`
     around it, is marked `try`, written before it or before an
@@ -402,7 +404,8 @@ let sign(text: String): Int throws SignError {
   `try_is_required` (a library and std, which it imports) and
   `assert_sees_through_try` (`assert(try a == b)` keeps assert's
   message); "instance fields' initializers are part of the constructor,
-  which its throws governs"; the parser's "try is a prefix operator like
+  which its throws governs", "a static initializer runs as module-level
+  code, so an unhandled failure ends the run"; the parser's "try is a prefix operator like
   await: it covers its operand's postfix chain", "try ends at a comma,
   so arguments each take one", "try inside orelse, and orelse after
   try", "try then catch", "try follows an operator as any prefix does",
@@ -650,10 +653,11 @@ let sign(text: String): Int throws SignError {
   throws", "error parameters solve to declared errors", "an error
   parameter solved two ways is their join", "core's functions that take
   callbacks fail as their callbacks do", "a generic class's constructor
-  fails as its new call solves it", `types.cases`' "error parameters
-  solved per call", `settle-std/regex.cases`' "replace passes
-  on what its callback throws, and can't fail where its callback can't";
-  testkit `error-params`.
+  fails as its new call solves it", "a generic call with the wrong
+  number of arguments says so before checking bounds", `types.cases`'
+  "error parameters solved per call", `settle-std/regex.cases`'
+  "replace passes on what its callback throws, and can't fail where its
+  callback can't"; testkit `error-params`.
 
 ### Boundaries
 
@@ -693,12 +697,15 @@ let sign(text: String): Int throws SignError {
 - **S16. No `Bubble`** (`no-bubble`). `Bubble`, `bubble()`, and `throws
   Bubble` are undeclared names, each saying how to migrate: declare an
   error type, return `null`, or `panic()`. `try` and `catch` are
-  reserved: neither names a declaration, a parameter, or an
-  assignment's target, though after a dot they're members' names, as
-  `promise.catch`. `try` binds tighter than `orelse` and `catch`, so in
+  reserved words: they are never names, so spelling a declaration,
+  member, type parameter, parameter, or assignment target `try` or
+  `catch` is a syntax error, whose message suggests nym`try` or
+  nym`catch`. After a dot they are members' names, as `promise.catch`,
+  with no escape needed. `try` binds tighter than `orelse` and `catch`, so in
   `try f() orelse 0` the `try` marks only what the `orelse` handles,
   an error under S5 `try-marks-propagation`; `try (f() orelse g())`
-  covers the fallback.
+  covers the fallback, which the message offers where it would do: the
+  `try` is the handler's operand, and no other handler is around it.
 
   ```temper
   let b(): Int { try (sign("x") orelse 2) }
@@ -706,29 +713,42 @@ let sign(text: String): Int throws SignError {
   // Bubble has not been declared; Bubble is gone: declare an error type and throw it (sealed interface MyError extends Error {}; throws MyError; throw new MyError()), return null, or panic() for a bug
   let a(): Int throws SignError { try sign("x") orelse 1 }
   // This try marks nothing that propagates, as the orelse around it handles its errors; remove try, or write try (x orelse y) to cover the fallback
-  let catch = 1;
-  // `catch` is reserved, so it can't be a name; choose another
+  let f(try: Int): Int { 0 }
+  // Expected an operand after `try` (`try` is reserved; as a name, write nym`try`)
+  let g(nym`try`: Int): Int { nym`try` }
   ```
 
   *Tests:* "Bubble and bubble() are gone, with a message on how to
   migrate", "a try right before orelse or catch covers nothing that
-  propagates"; the parser's "try and catch are reserved, so they can't
-  be names".
+  propagates", and `settle-try/require-try.cases`' "a try is an error
+  where an orelse or catch around it handles all it marks";
+  temper-frontend's `undeclared_error_types_translate_past_their_errors`;
+  "nym`try` and nym`catch` are names anywhere, and after a dot try and
+  catch are members' names"; the syntax tests' "try and catch are
+  reserved: …" cases, one for each place a name goes, "try needs an
+  operand", "after a dot, try and catch are members' names", "nym try
+  and nym catch are names anywhere", and "try and catch are reserved:
+  always operators, never names".
 
 - **S17. No hidden failures** (`no-hidden-failures`). A member that
   Temper calls with no call written can't declare `throws`: a getter
   (a property read), a setter (a property assignment), and `toString()`
-  (string interpolation). So `try` marks every place that may fail,
-  and `toString()` stays the host's own string conversion, which Java,
-  C#, and Rust can't declare to fail. A member that may fail is an
-  ordinary method, as `setPercent(v)` for a setter that validates. Any
-  operators Temper later lets types define fall under this rule too.
+  (string interpolation, which calls a `toString` that isn't static
+  and whose parameters are all optional). So `try` marks every place
+  that may fail, and `toString()` stays the host's own string
+  conversion, which Java, C#, and Rust can't declare to fail. What may
+  fail in such a member's body is handled there, with `orelse` or
+  `catch`; a member that may fail is an ordinary method, as
+  `setPercent(v)` for a setter that validates. Any operators Temper
+  later lets types define fall under this rule too.
 
   ```temper
   class Gauge { public set percent(v: Int): Void throws SignError {} }
   // A setter can't declare throws, as a property assignment has no call to mark with try; use a method, as setPercent(v)
   class Reading { public get level(): Int throws SignError { 0 } }
   // A getter can't declare throws, as a property read has no call to mark with try; use a method, as getLevel()
+  class Meter { public get level(): Int { sign("x") } }
+  // This call may fail with SignError, but this getter can't; handle it here with orelse or catch, or make it a method, as getLevel()
   ```
 
   Options considered, should the rule need loosening:
@@ -742,7 +762,8 @@ let sign(text: String): Int throws SignError {
     `try c.percent` and `try c.percent = 150`, checked as calls are.
     Lifting the rule breaks no code; adding it later would have.
 
-  *Tests:* "getters, setters, and toString can't declare throws".
+  *Tests:* "getters, setters, and toString can't declare throws", "a
+  getter's, setter's, or toString's body handles what may fail there".
 
 ## Rationale
 
@@ -926,7 +947,9 @@ Some choices are compatible to change later and some aren't:
 The prototype is complete on the temper repo's `error-custom-kinds`
 branch: compiler, core, std, and all seven backends, with the six
 showcase libraries (Ordable, Chromarite, Hrefine, Wherewith, Argmas,
-and Kelpto) migrated and passing their tests on all seven.
+and Kelpto) migrated, each on its own `error-custom-kinds` branch,
+which marks each propagation with `try`. All six pass their tests on
+all seven.
 
 ### Implementation notes
 

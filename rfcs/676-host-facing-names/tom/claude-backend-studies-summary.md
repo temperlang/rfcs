@@ -511,6 +511,26 @@ stay the tool for construction with many optional properties. Cost:
 `impl Into<…>` makes a function generic, so it can't be called through
 `dyn` traits; trait methods keep plain `Option<T>`.
 
+**Added since (2026-12-11), to decide with this theme:**
+- **Host spread for `@data` classes** (#694). Java's `toBuilder()` and
+  JS's `with(changes)` shipped as provisional forms. C# (copy
+  constructor plus `init` setters skip the null-to-default step),
+  Python (`__replace__` needs a sentinel for strict pyright), Rust
+  (required fields in the struct, optional ones in `Options`), and Lua
+  (a `nil` sentinel) need design; C++ already copies and assigns. Pick
+  one naming and clash policy for all (#686).
+- **New `@data` properties:** a new last property with a default keeps
+  positional callers working everywhere but Rust, which still needs
+  `None` (the `impl Into<Option<T>>` idea above would close that).
+- **JS member names that are JS keywords** (`catch`, `default`,
+  `delete`, `with`) are mangled with `_`, though JS allows them as
+  property names; unmangling changes existing JS names, and turns a
+  user `with` on a `@data` class into a clash with the host spread form.
+- **JS test files:** emitting each test as
+  `it(name, () => runTest(Test, async (test) => { … }))`, with the
+  teardown in the runtime, cut Argmas's JS tests by about 11% in a
+  trial and reads better.
+
 ## Shared decisions, per-backend proposals, and PRs
 
 Much of this is common to every backend, and is best decided once:
