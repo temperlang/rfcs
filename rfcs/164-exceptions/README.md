@@ -352,28 +352,34 @@ let sign(text: String): Int throws SignError {
     error leaves its function, not handled by an `orelse` or `catch`
     around it, is marked `try`, written before it or before an
     expression holding it, in the same function: `let n = try
-    s.toInt32();`, and `try a(x) + b(y)` marks both calls. A test's body
+    s.toInt32();`, and `try a(x) + try b(y)` marks both calls, as `try
+    (a(x) + b(y))` does. A test's body
     is a function; module-level code isn't, and needs no `try`. Every
     library holds to this, core and std too.
   - **`try do { … }`** marks a whole block, with the `if`, `while`,
     `for`, and `do` blocks in it, which run as part of it. No `try`
     reaches into a function literal, which may run later, or a nested
     function: each marks its own.
-  - **Precedence.** `try` covers everything to its right up to a comma,
-    `orelse`, `catch`, or the end of its expression, and it can't
-    follow a binary operator: `try x + f()`, not `x + try f()`. Unlike
-    Swift's, it binds tighter than assignment: `x = try f()`. So `try m[k]
-    -= 1` is an error, written `m[k] = try m[k] - 1` or `try do { m[k]
-    -= 1; }`.
+  - **Precedence.** `try` is a prefix operator, as `await` and `!` are:
+    it covers its operand, a chain of members, calls, and indexes, as
+    `try a.b(c)[i].d`, and nothing beyond it, so `try a(x) + b(y)`
+    marks only `a(x)`; write `try a(x) + try b(y)`, or `try (a(x) +
+    b(y))`. It may follow any operator, as `x + try f()`. A joined call
+    is one call: `try if (c) { a() } else { b() }` covers both
+    branches. It binds tighter than assignment, so an assignment's
+    target can't be a `try`: `x = try f()`, and `try m[k] -= 1` is an
+    error, written `m[k] = try m[k] - 1` or `try do { m[k] -= 1; }`.
   - **A `try` over nothing that propagates** is accepted silently, so
     that removing `throws` from a function that no longer fails doesn't
-    break its callers. A `try` right before `orelse` or `catch` is an
-    error (S16 `no-bubble`).
+    break its callers. But a `try` whose operand may fail, with every
+    error it would mark handled by an `orelse` or `catch` around it in
+    the same function, is an error: it marks nothing that leaves, as in
+    `try f() orelse 0` or `do { try f() } orelse 0`.
 
   ```temper
   let twice(a: String, b: String): Int throws SignError {
     let n = try sign(a);
-    let m = try sign(a) + sign(b);
+    let m = try sign(a) + try sign(b);
     try do {
       if (n > 0) { sign(b); }
     }
@@ -382,11 +388,11 @@ let sign(text: String): Int throws SignError {
   let fine(): Int { try 1 }
   let unmarked(a: String): Int throws SignError { sign(a) }
   // This call may fail with SignError; write try before it (or handle it with orelse or catch)
-  let late(a: String): Int throws SignError { 1 + try sign(a) }
-  // `try` can't follow `+`: it covers all to its right, so write it before the whole expression, as in `try a + f()`, or put it in parentheses, as in `a + (try f())`
+  let half(a: String, b: String): Int throws SignError { try sign(a) + sign(b) }
+  // This call may fail with SignError; write try before it (or handle it with orelse or catch)
   let counts = new MapBuilder<String, Int>();
   let dec(k: String): Void throws MissingKey { try counts[k] -= 1; }
-  // try binds tighter than -=, so it can't start an assignment; write counts[k] = try counts[k] - 1, or try do { counts[k] -= 1; }
+  // An assignment's target can't be a try, which binds tighter than -=; write counts[k] = try counts[k] - 1, or try do { counts[k] -= 1; }
   ```
 
   *Tests:* "throw takes an error", "an error needs its type in the
@@ -396,11 +402,12 @@ let sign(text: String): Int throws SignError {
   `try_is_required` (a library and std, which it imports) and
   `assert_sees_through_try` (`assert(try a == b)` keeps assert's
   message); "instance fields' initializers are part of the constructor,
-  which its throws governs"; the parser's "try covers the whole
-  expression to its right", "try ends at a comma, so arguments each take
-  one", "try inside orelse, and orelse after try", "try then catch", and
-  "try can't follow an operator: it takes the operand's place, with an
-  error"; testkit `error-jumps`.
+  which its throws governs"; the parser's "try is a prefix operator like
+  await: it covers its operand's postfix chain", "try ends at a comma,
+  so arguments each take one", "try inside orelse, and orelse after
+  try", "try then catch", "try follows an operator as any prefix does",
+  and "try before an assignment covers only its target"; testkit
+  `error-jumps`.
 
 ### Handling
 
@@ -688,17 +695,17 @@ let sign(text: String): Int throws SignError {
   error type, return `null`, or `panic()`. `try` and `catch` are
   reserved: neither names a declaration, a parameter, or an
   assignment's target, though after a dot they're members' names, as
-  `promise.catch`. `try` binds tighter than `orelse` and `catch`, so a `try`
-  that is their left operand, as `try f() orelse 0`, covers nothing
-  that propagates, which is an error, decided from syntax alone; `try
-  (f() orelse g())` covers the fallback.
+  `promise.catch`. `try` binds tighter than `orelse` and `catch`, so in
+  `try f() orelse 0` the `try` marks only what the `orelse` handles,
+  an error under S5 `try-marks-propagation`; `try (f() orelse g())`
+  covers the fallback.
 
   ```temper
   let b(): Int { try (sign("x") orelse 2) }
   let parse(s: String): Int throws Bubble { 0 }
   // Bubble has not been declared; Bubble is gone: declare an error type and throw it (sealed interface MyError extends Error {}; throws MyError; throw new MyError()), return null, or panic() for a bug
   let a(): Int throws SignError { try sign("x") orelse 1 }
-  // This try covers nothing that propagates, as the orelse handles its errors; remove try, or write try (x orelse y) to cover the fallback
+  // This try marks nothing that propagates, as the orelse around it handles its errors; remove try, or write try (x orelse y) to cover the fallback
   let catch = 1;
   // `catch` is reserved, so it can't be a name; choose another
   ```
@@ -822,9 +829,10 @@ fail, which helps most in languages whose compilers don't check it.
   calls may leave the function. Across the six libraries it took 468
   marks, 351 in Wherewith's parser, which `try do { … }` around dense
   functions takes down to 112: precise by default, coarse by choice.
-  Optional marks would tell a reader nothing. Unlike Swift, `try` stops
-  before assignment, `orelse`, and `catch`, so a handler's own failure
-  never propagates unmarked.
+  Optional marks would tell a reader nothing. Unlike Swift's, `try` is
+  a prefix operator like `await`, marking just what it precedes, and
+  stops before assignment, `orelse`, and `catch`, so a handler's own
+  failure never propagates unmarked.
 - **No generic handlers yet (S7 `no-generic-handlers`):** hosts that
   erase an error parameter can't check it, so a generic handler would
   also catch host exceptions there ([generic
@@ -946,8 +954,8 @@ and Kelpto) migrated and passing their tests on all seven.
   `BaseException`, C#'s `Panic`, plain `Error`s and strings on
   JavaScript and Lua, Rust's `panic!`); division by zero is checked by
   the runtime, never left to a host's exception.
-- **Required `try`** is checked once errors are typed (`check_tried`,
-  and `check_useless_try` for S16 `no-bubble`). Code the compiler generates writes
+- **Required `try`** is checked once errors are typed (`check_tried`
+  and `check_useless_try`, both in typing's `failing.rs`). Code the compiler generates writes
   it too: `@json`'s decoders, with `try do` for sealed types. The
   keyword is one word in the compiler's syntax and builtins
   (`Operator::Try`, `Macro::Try`), so a rename is mechanical.
