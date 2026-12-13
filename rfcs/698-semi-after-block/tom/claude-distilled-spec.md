@@ -90,7 +90,9 @@ need rewording for `_ =`.
   and `ast/`.
 - **R5. `;;` is two `;`s.** Block lambdas use `=>`, and `for (init;;
   incr)` is `for (init; ; incr)`. Only `;;;` before module metadata
-  stays one token. *Tests:* "two semicolons side by side", "semicolon
+  stays one token. Between statements, the second `;` is extra
+  (`no-empty-statements`). *Tests:* "two semicolons side by side: an
+  extra `;` between statements, but not in for headers", "semicolon
   runs", "two semicolons before metadata" (`module/metadata.cases`),
   "for headers with empty parts".
 
@@ -285,6 +287,45 @@ what one means.
   f()`, and `else -> (x = 1)` are errors", "`else -> do { ok = false;
   }` is fine" (`settle/macros.cases`).
 
+## Extra `;`s
+
+- **R13. No empty statements** (`no-empty-statements`). A `;` with no
+  statement before it, first in a block's or module's statements or
+  right after another `;`, is an error at that `;`: "Extra `;`: remove
+  it" (`ExtraSemicolon`). It makes nothing: no `void` value, and a
+  comment before it belongs to the statement after it. `temper fmt`
+  removes it.
+  - **Not extra:** a `for` header's `;`s (`for (;;)`, R1), and a `;`
+    after a `}`, which ends the statement before it, also after the
+    `;` R4 inserts there (`if (c) { f() };`, or a `;` starting the next
+    line).
+  - **Across code blocks** of a `.temper.md` file, as in R2: a block
+    ending in `;` and the next starting with one have an extra `;`;
+    blocks that each end in `;` don't.
+  - After a statement that doesn't parse, its error says enough.
+
+  ```temper
+  f();;          // Extra `;`
+  do { ; g(); }  // Extra `;`
+  if (c) { h() };
+  for (;;) { break; }
+  ```
+
+  *Tests:* "two semicolons side by side: an extra `;` between
+  statements, but not in for headers", "an extra semicolon before a
+  first statement, after a last, or alone in a block", "a semicolon
+  after a block statement ends it, and isn't extra", "an extra
+  semicolon starting a code block, the prose before it kept, but none
+  across blocks ending in one", "no extra semicolon error after a
+  statement that doesn't parse, and a comment before an extra one
+  stays", "two semicolons before metadata" (`module/metadata.cases`),
+  and the Kotlin cases `blockOfNop`, `blockOfNopNop`, `generatedTest2`,
+  `generatedTest3`, and
+  `commentsDoNotCrossOverNopToOccupyResultPosition`; in `fmt/`, "extra
+  `;`s go: first in a block or module, or after another `;`" and
+  "extra `;`s go, and space between other `;`s stays as written"; in
+  `to_tmpl.rs`, `an_empty_void_block_is_void`.
+
 ## Decided: a `,` after a block body too
 
 Rust lets an arm whose body is a block leave out its `,`. Leaving it out
@@ -411,6 +452,15 @@ must-use mark could take it inverted (see "Future work").
   `Void` body bound to a non-`Void` type parameter should be an error,
   but today only translation catches it (t1488).
 - **`_ = e`** generates the same code as a dropped `Void` call.
+- **R13 (Shaw and Tom on #701, 2026-12-10):** the grammar reports each
+  extra `;` as it skips it, keeping the tree. `temper fmt` asks the
+  grammar which `;`s are extra, removes them, and checks the tree stays
+  the same; its other checks compare both sides without them, so the
+  language server's range formatting works too. Kotlin keeps an empty
+  block's `;` as a `void` value (`do { ; }`), and drops a comment before
+  a `;` that ends no statement. The one `;` in `main`'s std was a
+  fallback written `orelse do { ; }` for want of an empty block's
+  value, which tmpl now makes `void` where `Void` is wanted.
 - **Migration:** a script, not `temper fmt`, adds R3's `;`s and
   rewrites R11's separators, since `temper fmt` keeps every token as
   written. Where a block's value was used (none in the corpus), the
@@ -473,6 +523,9 @@ lines; details in [claude-study.md](claude-study.md).
   edits, plus about 90 in the compiler's own test cases. Pure values:
   0. Dropped `if`/`when`: 2,211, all `Void` or `Never`, so 0 new
   errors.
+- **R13:** 1 extra `;` in compiled code (std's JSON), none in the
+  libraries, the testkit, the funtests, or the docs, apart from 9
+  `;;`s in old release notes' block lambdas, kept as history.
 - **R3:** 56 statements gain a `;` in compiled code: 21 block-final
   assignments (10 in `main`, 11 in Chromarite) and 35 statements
   ending in `}` (4 `let`s, 31 Argmas properties); 1 in the docs.

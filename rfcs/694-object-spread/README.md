@@ -2,7 +2,7 @@
 
 Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
 
-Last updated: 2026-12-07
+Last updated: 2026-12-11
 
 Status: Draft
 
@@ -65,16 +65,25 @@ let p = new Point(1, 2, "a");
   *Tests:* "a spread copies the properties it doesn't give"; spreads.
 - **S2. Order** (`spread-order`). Left to right, as if the spread were
   written out: `old` is evaluated once, before `e1`, then `e2`,
-  whatever the constructor's parameter order.
+  whatever the constructor's parameter order. Each copied property is
+  read at its parameter's place among the given values, as the
+  written-out literal reads it, so a given value that changes a `var`
+  of `old` is seen by the copies after it.
 
   ```temper
   let tell(n: Int): Int { console.log("${n}"); n }
   let make(): Point { console.log("old"); p }
   let r = { ...make(), y: tell(2), x: tell(1) };
   // logs: old, then 2, then 1
+  @data class W(m: Int, var n: Int) {}
+  let w = new W(1, 2);
+  let bump(): Int { w.n = 5; 0 }
+  let v = { ...w, m: bump() };
+  console.log("${v.m} ${v.n}");
+  // logs: 0 5
   ```
 
-  *Tests:* spreads.
+  *Tests:* "a spread reads each copy at its parameter's place"; spreads.
 - **S3. Construction** (`spread-construction`). A spread builds a new
   object of `old`'s class, as the written-out literal would. A `@data`
   class has no constructor of its own (S8 `data-round-trip`), so
@@ -154,14 +163,17 @@ Each broken rule is an error naming it.
 
 - **S7. Properties** (`data-properties`). Each constructor parameter is
   a property, public whether or not it says so; `private` or
-  `protected` is an error. There are no other instance properties.
-  `Point`'s `x` is public, so `p.x` reads it anywhere.
+  `protected` is an error. There are no other instance properties. In
+  an `@imu @data` class, no property is a `var`. `Point`'s `x` is
+  public, so `p.x` reads it anywhere.
 
   ```temper
   @data class Hidden(private n: Int) {}
   // @data class Hidden's property n must be public
   @data class Extra(n: Int) { public twice: Int = n * 2; }
   // @data class Extra may declare only its constructor's properties, methods, and statics, not property twice
+  @imu @data class Frozen(var n: Int) {}
+  // @data class Frozen's property n can't be a var, as the class is @imu
   ```
 
   *Tests:* "@data classes keep to their rules", "@data properties are
@@ -169,19 +181,19 @@ Each broken rule is an error naming it.
 - **S8. Construction** (`data-round-trip`). No custom constructor. A
   `@data` object round-trips: constructing it from its own properties
   gives the same values. Passing `null` to a parameter with a default
-  gives the default, so for a property that can hold null, any default
-  must be `null`. A `var` can hold null if its type may (nullable, or a
+  gives the default, so a property that can hold null may default only
+  to `null`. A `var` can hold null if its type may (nullable, or a
   type parameter); any other property, only if its default may give
   null.
 
   ```temper
   @data class Tagged(var tag: String? = null, n: Int = 0) {}
   @data class Reset(var n: Int? = 5) {}
-  // @data class Reset's property n can hold null, so any default must be null: rebuilding a Reset from its properties would turn its null into the default
+  // @data class Reset's property n can hold null, so it may default only to null: rebuilding a Reset from its properties would turn its null into the default
   ```
 
   *Tests:* "@data classes keep to their rules", "a @data property that
-  can hold null has no default but null", "@data defaults that can't
+  can hold null may default only to null", "@data defaults that can't
   give null are fine".
 - **S9. Everything else** (`data-members`). Methods (with explicit
   visibility), supertypes, and statics (methods, and properties, `let`
@@ -222,13 +234,17 @@ Each broken rule is an error naming it.
 Worked out while building it, on the `object-spread` branch.
 
 - **Lowering (S1 `spread-meaning`, S2 `spread-order`):** `do { let
-  spread#1 = old; new C(…) }` on every backend. A given value that's out
-  of parameter order goes into a temporary first, so S2 `spread-order`
+  spread#1 = old; new C(…) }` on every backend. Where `old` is a name
+  nothing can reassign (a parameter, `this`, or a non-`var` local or
+  top-level name, not narrowed by a check), there's no temporary:
+  `new C(old.a, e)`, as written by hand. A given value that's out of
+  parameter order goes into a temporary first, so S2 `spread-order`
   holds.
 - **tmpl marks (S1 `spread-meaning`, S7 `data-properties`, S8
   `data-round-trip`):** copies carry a `SPREAD_COPY` mark. Two
   validator rules check them:
-  - **C4:** each mark copies its own class's field;
+  - **C4:** each mark copies its own class's field, from a local, a
+    module `let`, or `this`;
   - **C5:** a `@data` class's constructor only stores each parameter in
     its field.
 - **Native copies (an optimization, never a change of meaning):** only
@@ -241,6 +257,22 @@ Worked out while building it, on the `object-spread` branch.
     hand-written copy.
   - If a parameter has no same-named field, there's no native copy, just
     the constructor call.
+- **Host forms (provisional):** a spread's form for host code, to prove
+  the point, to be revisited with host-facing names (RFC 676); other
+  backends to follow.
+  - **Java:** `toBuilder()` on a `@data` class with a `Builder` (two
+    or more parameters), `p.toBuilder().x(3).build()`. A member of the
+    class named `toBuilder` is an error naming both, not a rename.
+  - **JavaScript:** `with(changes)` on a `@data` class with `static
+    new`, `p.with({ x: 3 })`; `undefined` leaves a property out, and
+    `null` is null. A member named `with` is `with_`, a keyword's
+    escape; once keyword member names go unescaped, it's an error as in
+    Java.
+- **Host compatibility:** adding a property adds a constructor
+  parameter. A new last one with a default keeps positional host calls
+  working except in Rust; Python's and C#'s named arguments,
+  JavaScript's `.new`, and Java's `Builder` cope with a new optional one
+  anywhere.
 - **Parser (S6 `spread-orelse`):** a `:` after a comma in `{ }` binds
   like the first property's, but only in a list whose first entry is a
   property, a spread, or a one-word shorthand. That keeps `let x: Int, y: Int;`
