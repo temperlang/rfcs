@@ -425,8 +425,12 @@ Here are some potential corner cases specifically for type-driven inside out res
 
 Assuming we can get at least broad type information for many expressions before resolving names in nested block lambdas, it's viable but some of these probe where there might be entanglement between the type of a potential `this` parameter and the details of the block lambda.
 
+Bare-name resolution needs only the *head* of `this`'s type: the class, interface, or type formal, without its type arguments.
+The cases that really entangle resolution with typing are the ones where that head can only be learned from the block lambda's own body.
+
+#### Overloads that differ only in `this`'s type
+
 Here's one where overload resolution is ambiguous.  I think in this case, we should just report that overload resolution is ambiguous.
-TODO: are there more plausible cases like this where a sufficiently smart compiler would be able to disambiguate?
 
 ```ts
 @fun interface ThisString(this: String): Void;
@@ -449,6 +453,17 @@ let f(myI: I, ): Void {
 }
 ```
 
+Even a sufficiently smart compiler can't disambiguate this one: typing the body as each candidate succeeds both times, since `length` is a property of a String, and otherwise it's the top-level constant.
+Typing the body once per candidate only helps when exactly one candidate type-checks, and it's costly and fragile:
+
+- Each nested block lambda multiplies the candidates to try, which is how Swift's type checker ends up giving up with "expression too complex".
+- Adding a member to one candidate's `this` type could silently change which overload is chosen.
+
+So the overload is chosen without looking into a block lambda unless the lambda declares `this`, as Java doesn't let a lambda with implicit parameter types decide which overload applies.
+Declaring it, `myI.f { (this: String) => … }`, resolves the ambiguity, and an IDE quick fix can offer that.
+
+#### `this`'s type from the arguments
+
 In this next example, the `this` type is hidden behind a type parameter, but on the plus side you always need to provide a `this` value before calling the function, so there needs to be some indication from the parameter list that let's you type `this` before typing the block lambda.
 
 ```ts
@@ -464,7 +479,87 @@ f(g()) {
 };
 ```
 
-TODO: are there more subtle cases where a sufficiently smart compiler could disambiguate but a simple, fast compiler would struggle because maybe some names in the block lambda need to be resolved before the `this` type can be narrowed down to allow resolving others?
+This one is fine: `T`'s head is the head of `g()`'s type, and `g()` is outside the block lambda, so it's typed first.
+It only becomes a problem when nothing outside the body fixes `T`, as with `g<R>(): R`, which is the next case.
+
+#### `this`'s type from the block lambda's own result
+
+```ts
+@fun interface Foo<T>(this: T): T;
+
+let f<T>(fun: Foo<T>): T { … }
+
+f { length }  // `T` comes from the body's result, and the body's names depend on `T`
+```
+
+Block lambdas' return types are inferred from their bodies, so this is reachable, and it's a true cycle that no compiler should try to solve.
+Guessing `T` is `String` makes `length` a member, so the result is an `Int32`, so `T` is `Int32`, which contradicts the guess; other bodies could fit more than one `T`.
+It's an error that asks for `{ (this: String) => … }` or `f<String> { … }`.
+
+#### Builder inference
+
+An inner block lambda's `this` can be a type argument of an outer one's, inferred from the outer body's statements:
+
+```ts
+// ListBuilder<T> has `eachSoFar(block: Foo<T>): Void`.
+buildList {
+  add("a");
+  eachSoFar { length }  // `this` is `T`, known only from `add("a")` above
+}
+```
+
+Fixing `T` from the statements before the inner block lambda would work here, but then meaning depends on statement order, and moving a line changes what `length` refers to.
+Kotlin's builder inference ran into exactly this, and settled on forbidding the use of members of a type variable that isn't inferred yet.
+So if an inner `this`'s head isn't known when it's reached, it's an error that asks for `buildList<String> { … }` or `(this: String)`.
+DSLs whose nested blocks are typed by the outer block's elements are realistic, so this error needs a clear message.
+
+#### Extensions whose receiver's type arguments matter
+
+```ts
+@extension("sum")
+let sumInts(b: ListBuilder<Int32>): Int32 { … }
+
+let sum(): Int32 { … }
+
+buildList {
+  add(1);
+  sum()  // a member of `this` only if `T` is `Int32`, which the body decides
+}
+```
+
+Whether a bare name is a member is decided by the head alone.
+`sumInts`'s receiver is a `ListBuilder`, so `sum` is a member of `this`, and if `T` turns out not to be `Int32`, that's a type error, not a quiet fallback to the top-level `sum`.
+The same goes for any member whose availability depends on type arguments.
+
+#### Cases that only constrain the order
+
+These need some typing done before names are resolved, but nothing circular:
+
+- **A factory lambda beside the block.**
+  With `f<T>(make: fn (): T, use: Foo<T>)`, `f({ open(path) }) { readLine() }` gets the second block lambda's `this` from the first's result, which is plausible for resource APIs.
+  Block lambdas whose parameter types involve no unsolved type variables are analyzed first, then the rest as their types become known, and it's an error if that gets stuck.
+  Kotlin's postponed analysis of lambda arguments does something similar.
+- **The type wanted from context.**
+  In `let s: Shelf<String> = make { length }`, only the declared type fixes `T`.
+  Generic calls are solved from their arguments today, with the wanted type used for reporting errors, so either the wanted type is passed down before the body is resolved, or this is the "own result" error above.
+- **Narrowing.**
+  In `if (x is Foo) { f(x) { bar } }`, the head comes from `x`'s narrowed type, so the resolver needs the narrowing analysis's results, not just declared types.
+- **Common supertypes.**
+  `f(pick(a, b)) { … }`, with a `String` and an `Int32`, needs the common supertype's members.
+  That has to be specified, but it's computed from code outside the block lambda.
+
+#### The rule
+
+Before a block lambda's body is resolved, the head of its `this` type must be known from:
+
+- its explicit signature;
+- the chosen overload, chosen without looking into block lambdas that don't declare `this`; or
+- type arguments, written or solved from ordinary arguments, the wanted type, or block lambdas already analyzed.
+
+Otherwise it's an error that asks for an annotation.
+Whether a bare name is a member of `this` is decided by the head alone: its members, including inherited non-private ones, and the extensions whose receiver has that head.
+
+That keeps resolution a single pass from outer block lambdas to inner ones, with at most an ordering among sibling block lambdas, and no search for a fixed point.
 
 ## Documentation
 
