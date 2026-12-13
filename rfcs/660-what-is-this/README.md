@@ -419,6 +419,53 @@ TODO
 - Under approach B, a builtin with the same name as a member of `this`.
 - Test blocks still fail when a soft assertion fails, however the block exits.
 
+### Possible resolution corner cases
+
+Here are some potential corner cases specifically for type-driven inside out resolution.
+
+Assuming we can get at least broad type information for many expressions before resolving names in nested block lambdas, it's viable but some of these probe where there might be entanglement between the type of a potential `this` parameter and the details of the block lambda.
+
+Here's one where overload resolution is ambiguous.  I think in this case, we should just report that overload resolution is ambiguous.
+TODO: are there more plausible cases like this where a sufficiently smart compiler would be able to disambiguate?
+
+```ts
+@fun interface ThisString(this: String): Void;
+@fun interface ThisInt32(this: Int32): Void;
+
+interface I {
+  @overload("f")
+  let fString(f: ThisString): Void;
+
+  @overload("f")
+  let fInt32(f: ThisInt32): Void;
+}
+
+let length = 123;
+
+let f(myI: I, ): Void {
+  myI.f {
+    console.log(length);  // If `this` is a String then length is a property, otherwise it's that constant top-level.
+  }
+}
+```
+
+In this next example, the `this` type is hidden behind a type parameter, but on the plus side you always need to provide a `this` value before calling the function, so there needs to be some indication from the parameter list that let's you type `this` before typing the block lambda.
+
+```ts
+@fun interface Foo<T>(this: T): T;
+
+let f<T>(a: T, fun: Foo<T>): Void { fun(this = a) }
+
+let x = 1;
+
+f(g()) {
+  x;   // Whether this is a member required full resolution of `f`'s T?
+  h();
+};
+```
+
+TODO: are there more subtle cases where a sufficiently smart compiler could disambiguate but a simple, fast compiler would struggle because maybe some names in the block lambda need to be resolved before the `this` type can be narrowed down to allow resolving others?
+
 ## Documentation
 
 TODO
