@@ -512,8 +512,9 @@ stay the tool for construction with many optional properties. Cost:
 `dyn` traits; trait methods keep plain `Option<T>`.
 
 **Added since (2026-12-11), to decide with this theme:**
-- **Host spread for `@data` classes** (#694). Java's `toBuilder()` and
-  JS's `with(changes)` shipped as provisional forms. C# (copy
+- **Host spread for `@data` classes** (#694). Java's static
+  `Builder.from(old)` (on the `Builder`, where user members can't
+  clash) and JS's `with(changes)` shipped as provisional forms. C# (copy
   constructor plus `init` setters skip the null-to-default step),
   Python (`__replace__` needs a sentinel for strict pyright), Rust
   (required fields in the struct, optional ones in `Options`), and Lua

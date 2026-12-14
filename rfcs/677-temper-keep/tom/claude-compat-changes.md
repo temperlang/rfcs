@@ -157,7 +157,7 @@ of the contract (Q1).
   property anywhere else, or without a default, breaks positional
   callers everywhere; Python and C# named arguments, JS `.new`, and
   Java's `Builder` still cope. The provisional host spread forms
-  (Java `toBuilder()`, JS `with(changes)`) pick new properties up, and
+  (Java `Builder.from(old)`, JS `with(changes)`) pick new properties up, and
   vanish if `@data` is removed, already a loud break in the table.
   Host-facing work (RFC 676) could close the Rust gap and settle
   positional versus named construction for data classes (O4).

@@ -260,14 +260,14 @@ Worked out while building it, on the `object-spread` branch.
 - **Host forms (provisional):** a spread's form for host code, to prove
   the point, to be revisited with host-facing names (RFC 676); other
   backends to follow.
-  - **Java:** `toBuilder()` on a `@data` class with a `Builder` (two
-    or more parameters), `p.toBuilder().x(3).build()`. A member of the
-    class named `toBuilder` is an error naming both, not a rename.
+  - **Java:** a static `from(old)` on a `@data` class's `Builder` (two
+    or more parameters, none named `from`),
+    `Point.Builder.from(p).x(3).build()`. Users can't add members to
+    `Builder`, so nothing clashes.
   - **JavaScript:** `with(changes)` on a `@data` class with `static
-    new`, `p.with({ x: 3 })`; `undefined` leaves a property out, and
-    `null` is null. A member named `with` is `with_`, a keyword's
-    escape; once keyword member names go unescaped, it's an error as in
-    Java.
+    new`, `p.with({ x: 3 })`; a key left out or `undefined` keeps a
+    property, and `null` is passed on, as a spread's is. A member named
+    `with` is `with_`, a keyword's escape.
 - **Host compatibility:** adding a property adds a constructor
   parameter. A new last one with a default keeps positional host calls
   working except in Rust; Python's and C#'s named arguments,
