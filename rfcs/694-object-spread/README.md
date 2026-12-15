@@ -236,15 +236,22 @@ Worked out while building it, on the `object-spread` branch.
 - **Lowering (S1 `spread-meaning`, S2 `spread-order`):** `do { let
   spread#1 = old; new C(…) }` on every backend. Where `old` is a name
   nothing can reassign (a parameter, `this`, or a non-`var` local or
-  top-level name, not narrowed by a check), there's no temporary:
-  `new C(old.a, e)`, as written by hand. A given value that's out of
-  parameter order goes into a temporary first, so S2 `spread-order`
-  holds.
+  top-level name, not narrowed by a check) and something is copied,
+  there's no temporary: `new C(old.a, e)`, as written by hand. A spread
+  that gives every property keeps the temporary, so reading `old` is
+  still checked (an unassigned `let` is still reported). A given value
+  that's out of parameter order goes into a temporary first, so S2
+  `spread-order` holds.
 - **tmpl marks (S1 `spread-meaning`, S7 `data-properties`, S8
   `data-round-trip`):** copies carry a `SPREAD_COPY` mark. Two
   validator rules check them:
   - **C4:** each mark copies its own class's field, from a local, a
-    module `let`, or `this`;
+    module `let`, or `this`, which nothing assigns between the copies'
+    reads and the object's construction: not a module `var` (a call
+    could assign it), nor a local that the constructor call's arguments
+    assign. A local `var` they don't assign is fine, as a `let` whose
+    value may jump (`return`, `break`) is lowered to a `var` assigned in
+    each branch;
   - **C5:** a `@data` class's constructor only stores each parameter in
     its field.
 - **Native copies (an optimization, never a change of meaning):** only

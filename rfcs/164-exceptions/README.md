@@ -244,13 +244,18 @@ let sign(text: String): Int throws SignError {
     ```
 
   - An error that nothing handles ends the run, saying its type, its
-    message, where it was thrown, and the same for each cause. A
-    module-level `signOf("x");` after the example above ends it so:
+    message, where it was thrown where the host can say, and the same
+    for each cause. A module-level `signOf("x");` after the example
+    above ends the interpreter's run so:
 
     ```
     Failed with Unsigned: unsigned (text: x), at main.temper:15:21
     caused by BadSign: bad sign (text: x), at main.temper:8:3
     ```
+
+    Backends say the same in the host's own form. Rust's errors are
+    values with no location, and C++'s trace starts where the error
+    reached the top level.
 
   *Tests:* "an error's message is a String, and its cause is the
   runtime's", "an error's message: its type's words and public fields,
@@ -619,7 +624,9 @@ let sign(text: String): Int throws SignError {
   uncaught panic or error, and a failed test's trace, name the
   `.temper` or `.temper.md` file and line: JavaScript through source
   maps (`--enable-source-maps`), and C++ and C# through `#line`. C++
-  and Lua programs print a stack trace for an uncaught panic.
+  and Lua programs print a stack trace for an uncaught panic. Python,
+  Java, Rust, and Lua traces name generated lines; pointing those at
+  Temper source is future work.
 
   *Tests:* the CLI's `js_stack_traces_point_at_temper`,
   `cpp_stack_traces`, `csharp_stack_traces`, and `lua_stack_traces`.
