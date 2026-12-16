@@ -180,12 +180,17 @@ Rather than extract docs from Rust, as the first compiler extracted them from Ko
 This is Google's "if this, then that" lint (`LINT.IfChange` and `LINT.ThenChange`), for code and the docs about it.
 
 ```rust
-// docs: if-change
+// docs: if-change(docs/language/syntax.md#string-escapes)
 fn escape_sequence(&mut self) -> Token { … }
-// docs: then-change(docs/language/syntax.md#string-escapes)
+// docs: end
 ```
 
-- **A region** is the code between `// docs: if-change` and `// docs: then-change(…)`, which names one or more sections, each as `path#id`, separated by commas.
+- **A region** is the code between `// docs: if-change(…)` and `// docs: end`.
+  Its start names one or more sections, each as `path#id`, separated by commas, so whoever reads the code sees which docs describe it before they read it.
+  After the first, a section on the same page can be just `#id`: `if-change(docs/language/builtins.md#op-lt, #op-le)`.
+  Google's lint names the other files at the end, in `LINT.ThenChange`; here the end only closes the region, as `<!-- docs:end id -->` does in the docs.
+- **Regions are well nested:** whole items, statements, or arms.
+  The markers are indented alike, and the brackets between them balance, so a region can't start before a function and end inside one of its `match`es; to cover some of the cases, it starts among them.
   `//` comments serve Rust and Temper alike, so core's and std's sources can name docs pages too.
 - **The check, on a change**, finds the regions that the diff from the change's merge base touches, on either side, so deleting code in a region counts.
   For each, if the diff doesn't also touch the region of each anchor it names, it fails, saying which section to review:
@@ -193,7 +198,7 @@ fn escape_sequence(&mut self) -> Token { … }
 - **A waiver**, for a change that doesn't affect what the docs say, as most refactorings don't, is a commit trailer in any of the change's commits: `Docs-Unaffected: only renames locals`.
   It's cheap on purpose: without one, people learn to make token edits to docs, which is worse than no check.
   The reason stays in history, where a reviewer sees it.
-- **The check, always**, makes sure every annotation names an anchor that exists, so renaming or deleting a section can't leave an annotation dangling, and that every region is closed.
+- **The check, always**, makes sure every annotation names an anchor that exists, so renaming or deleting a section can't leave an annotation dangling, and that every region is closed and well nested.
 - **One way only.** A change to the docs never needs a change to the code.
 - **Small regions.** A region should be about one function, or one table of cases.
   A region over a threshold, about 150 lines, gets a warning: a large region fires on every change, and gets ignored.
