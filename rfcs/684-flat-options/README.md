@@ -4,7 +4,7 @@ Author(s): Mike S.
 
 Last updated: 2026-12-10
 
-Status: Draft
+Status: Ready to implement
 
 Discussion at https://github.com/temperlang/temper/issues/684
 
