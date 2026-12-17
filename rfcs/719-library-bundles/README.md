@@ -238,13 +238,19 @@ built.  A private library, without GitHub Enterprise Cloud, never has one.
 ```
 NAME-VERSION/
   .tempermeta/
-    bundle.json        now: the format version, the name, the version, the
-                       source commit, and each part's digest
+    bundle.json        now: the format version, the name, the version, and
+                       each translation's digest
     files.txt          now: one line per file, as `sha256sum` writes them
-    tools.json         later: the compiler's version, commit, binary digest
+    tools.json         now: the compiler's version, the full commit it was
+                       built from, and whether its tree was modified;
+                       later: its binary's digest
+    source/dirhash     now: workroot-snapshot's digest
+    source/git-head    now: the library's commit, if in Git
     dependencies.json  later: Temper libraries and host packages, by digest
     workspace.json     later: the work root's settings, the build's options
-  source/              the library's files, less what .temperignore ignores
+  readmes/             READMEs given with `--readme`, by their file names
+  workroot-snapshot/   the files the build read, by their paths under the
+                       work root
   temper.out/BACKEND/  each backend's translation
   temper.keep/         optional
 ```
@@ -358,26 +364,57 @@ agree on `files.txt` and `dirHash` are good test vectors for the format.
 ### Versions, and `temper bump`
 
 A bundle's version is `--version`'s, or else what `config.temper.md`
-exports as `version`.  A config that gives none, or gives `0.0.0`, which
-builds already take to mean none, is `0.0.0-unversioned`: valid SemVer, a
-pre-release, so it sorts before every version a library gives itself.
-Anyone can bundle a library without first deciding on a version, and the
-name says plainly what it is.  The publishing workflow refuses it: a
-registry's versions are immutable, so a second, different unversioned
-bundle couldn't be published anyway.
+exports as `version`.  A config that gives none is `0.0.0-unversioned`:
+valid SemVer, a pre-release, so it sorts before every version a library
+gives itself.  Anyone can bundle a library without first deciding on a
+version, and the name says plainly what it is.  A config that gives
+`0.0.0` is `0.0.0`.  The publishing workflow refuses both: a registry's
+versions are immutable, so a second, different unversioned bundle
+couldn't be published anyway.
 
 Changing a version by hand is easy to get wrong, and the workflow checks
 that the release's tag matches the config, so the compiler should do it:
 
 ```
-temper bump NAME@VERSION           # my-lib@1.0.1
-temper bump NAME patch|minor|major [--pre ID]
-temper bump NAME release           # drops the pre-release: 1.0.1-wip to 1.0.1
-temper bump NAME@VERSION OTHER@VERSION …
+temper bump [--dry-run] NAME@SPEC [NAME@SPEC]…
 ```
 
-How to write a library and its new version is still to be settled (see
-[Open issues](#open-issues)).  `NAME@VERSION` is what's sketched here.
+A *bump specifier*, `SPEC`, is a list of changes separated by commas,
+with any spaces around the commas ignored, applied in order to the
+library's current version, or to `0.0.0` if it has none:
+
+- A semantic version, as the first change only, replaces the version.
+- `major`, `minor`, `patch` increment that number and zero those after
+  it.  The pre-release and build are kept.
+- `pre=IDS`, `build=IDS` replace the pre-release or build identifiers;
+  `IDS` may be empty, which removes them.
+- `pre+=IDS`, `build+=IDS` append identifiers.
+- `pre-=IDS`, `build-=IDS` remove every identifier equal to one given;
+  ones not present are ignored.
+- Anything else is an error, as is a result that isn't a valid version.
+
+`IDS` is a dot-separated list of identifiers, as SemVer's grammar has
+them.  Identifiers are an ordered list, as SemVer's precedence rules
+treat them, so `+=` appends even an identifier already present;
+`pre-=wip, pre+=wip` gives exactly one `wip`, at the end.
+
+```
+temper bump my-lib@1.0.1
+temper bump my-lib@minor                 # 1.4.3 to 1.5.0
+temper bump my-lib@pre=                  # 1.0.1-wip to 1.0.1
+temper bump 'my-lib@patch, pre+=wip'     # 1.0.1 to 1.0.2-wip
+temper bump 'my-lib@major, pre=wip'      # 1.4.3 to 2.0.0-wip
+temper bump my-lib@pre=rc.2              # 2.0.0-rc.1 to 2.0.0-rc.2
+```
+
+The rules are few on purpose, and nothing beyond them is blocked:
+`minor,major,major` on `1.4.3` is `3.0.0`, which is silly but follows
+from them.  Whether a version can be released isn't bump's concern
+either: it will write `0.0.0` or a `wip` pre-release, and the workflow
+refuses to publish them.
+
+How to write a library with its specifier is still to be settled (see
+[Open issues](#open-issues)).  `NAME@SPEC` is what's sketched here.
 
 - **It edits the version's text, and nothing else.**  Config settling
   already keeps where each export's name is (`Config::keys`) and where each
@@ -387,8 +424,26 @@ How to write a library and its new version is still to be settled (see
   all, is byte for byte the same.  A version that isn't a string literal
   (computed, say) is refused, saying where it is.  A config with no
   `version` gets `export let version = "…";` after its `name`'s export.
-- **It refuses to go backwards,** by SemVer precedence, unless forced:
-  `1.0.1-wip` to `1.0.1` is forwards, as is `1.0.1` to `1.0.2-wip`.
+- **It succeeds or fails plainly.**  It writes a valid semantic version
+  and exits with 0, or writes nothing, says why on stderr, and exits with
+  1.  When several libraries are bumped, any error means none is written.
+- **It says what it changed,** in the `path:line:` form editors link,
+  the version's line as it was and as it is:
+
+  ```
+  $ temper bump 'my-lib@patch, pre+=wip'
+  src/config.temper.md:7: export let version = "1.0.1";
+  src/config.temper.md:7: export let version = "1.0.2-wip";
+  ```
+
+  A config without a version shows `(none)`, then the line inserted.
+  Errors carry the same prefix when they're about a place in a config.
+  Scripts that don't want the lines can discard them; if Temper's
+  commands gain a quiet flag, bump respects it.
+- **`--dry-run`** does everything but write: it parses the specifier,
+  finds the version, and computes and checks the new one, then prints and
+  exits as a real run would.  It's how to work out the specifier that does
+  what's wanted, and a workflow can use it to check one beforehand.
 - **It's the one place versions change,** so when libraries' configs
   name the versions of the libraries they use
   ([RFC 679](../679-library-config/README.md)), bumping one can update
@@ -404,18 +459,19 @@ person editing versions by hand:
 
 - **Releases cut from main.**  Work happens on main; each release is
   tagged on it, and a maintenance branch is made from a tag only if an
-  old version needs a fix.  Either bump, then publish (`temper bump my-lib
-  patch`, commit, publish a release tagged with the new version), or keep
-  main at a work-in-progress version: the config says `1.0.1-wip` while
-  work goes on, so nothing built from main can be mistaken for a release;
-  to release, `temper bump my-lib release` (to `1.0.1`), commit, publish;
-  then `temper bump my-lib patch --pre wip` (to `1.0.2-wip`) and commit.
+  old version needs a fix.  Either bump, then publish (`temper bump
+  my-lib@patch`, commit, publish a release tagged with the new version),
+  or keep main at a work-in-progress version: the config says `1.0.1-wip`
+  while work goes on, so nothing built from main can be mistaken for a
+  release; to release, `temper bump my-lib@pre=` (to `1.0.1`), commit,
+  publish; then `temper bump 'my-lib@patch, pre+=wip'` (to `1.0.2-wip`)
+  and commit.
 - **Branching early for a new version.**  The next version is worked on in
-  a branch of its own, say `2.0.0-wip`, perhaps with published
-  pre-releases from it (`2.0.0-beta.1`, `2.0.0-rc.1`), while main holds
-  the latest stable version and gets its fixes (`1.4.3`).  When the branch
-  is stable it merges into main, and `temper bump my-lib release` there
-  gives `2.0.0`.
+  a branch of its own, made with `temper bump 'my-lib@major, pre=wip'`
+  (`2.0.0-wip`), perhaps with published pre-releases from it
+  (`my-lib@pre=beta.1`, `my-lib@pre=rc.1`), while main holds the latest
+  stable version and gets its fixes (`1.4.3`).  When the branch is stable
+  it merges into main, and `temper bump my-lib@pre=` there gives `2.0.0`.
 
 What that asks of each part:
 
@@ -426,9 +482,13 @@ What that asks of each part:
   after the merge settles it, and the workflow's refusal of `wip` catches
   a merge that forgot to.
 - **The workflow** publishes from any branch or tag the library's owners
-  allow, not only main, and refuses only `unversioned` and `wip`
-  pre-releases: `beta` and `rc` pre-releases from a version branch are
-  publishable.
+  allow, not only main.  It refuses `0.0.0`, and `unversioned` and `wip`
+  pre-releases; `beta` and `rc` pre-releases from a version branch are
+  publishable.  `0.0.0` is valid SemVer, so refusing it is Temper's
+  policy, not SemVer's: it keeps badly versioned releases out of projects'
+  GitHub releases.  If any step fails, the workflow logs why and does
+  nothing after it; only when every step before has passed does it build
+  the bundle, attach it to the GitHub release, and send it to Vale.
 - **The registry** accepts versions in any order: `1.4.3` published after
   `2.0.0-beta.1`, or after `2.0.0`.  Its *latest* version is the highest
   by SemVer precedence that isn't a pre-release, not the one published
@@ -566,19 +626,21 @@ for library maintainers.
 
 ## Open issues
 
-- **How `temper bump` names a library and its new version.**
+- **How `temper bump` names a library with its bump specifier.**
   - `my-lib@1.0.1` builds on habits people already have: npm's
     `npm install my-lib@1.0.1`, pip's `my-lib==1.0.1`, and Go's
     `go get example.com/my-lib@v1.0.1`.  Go's is the closest precedent,
     since it *changes* a requirement to that version, as bump does.  But
-    `@` reads as "at", not "to".
+    `@` reads as "at", not "to", and with a relative specifier
+    (`my-lib@minor`) it reads less like a version than a tag.
   - `'my-lib -> 1.0.1'` says "to" plainly.  It needs quoting, since a
     shell reads `>` as a redirection (unquoted, it writes to a file named
     `1.0.1`), but quoting is a habit already, as for `find`'s patterns.
     As one argument it also leaves room for `'my-lib 1.0.0 -> 1.0.1'`,
     which bumps only if the current version is `1.0.0`.  That's useful in
     scripts and workflows, where a stale version means something went
-    wrong.
+    wrong.  Either way, a specifier with spaces after its commas is
+    quoted whole: `'my-lib -> patch, pre+=wip'`.
 
 - **The version translations carry.**  Builds write `0.0.1`, Kotlin
   Temper's default, into package files (`package.json`, `pyproject.toml`,
