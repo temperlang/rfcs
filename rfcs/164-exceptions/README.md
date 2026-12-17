@@ -471,8 +471,8 @@ let sign(text: String): Int throws SignError {
   or not; generic code declares `throws E` and lets it pass.
 
   ```temper
-  let pass<E>(f: fn (): Int throws E): Int throws E { try f() }
-  let h<E>(f: fn (): Int throws E): Int { f() orelse -1 }
+  let pass<E>(f: Supplier<Int, E>): Int throws E { try f() }
+  let h<E>(f: Supplier<Int, E>): Int { f() orelse -1 }
   // Can't handle generic error type E yet; declare `throws E` and let it pass
   ```
 
@@ -636,13 +636,19 @@ let sign(text: String): Int throws SignError {
 - **S14. Error parameters** (`error-parameters`). A type parameter
   after `throws` is bound by `Error` and solved per call: to
   `Never<Error>` from a callback that can't fail, so the call can't
-  either, and to the join of different arguments' errors. Core's
-  methods that take callbacks (`map`, `filter`, `reduce`, `join`,
-  `sorted`, `sort`, `forEach`, and `Mapped`'s `toListWith`) and std's
-  `Regex.replace` are generic this way:
+  either, and to the join of different arguments' errors. A function
+  type says what it throws through its `@fun` interface
+  ([RFC 667](../667-fun-types/README.md)): core's roles (`Mapper`,
+  `Predicate`, `Comparator`, `Accumulator`, `Consumer`, `Supplier`,
+  `EntryMapper`, and `EntryConsumer`) end with an error parameter,
+  which is `Never<Error>` where it's left out, so `Mapper<Int, String>`
+  can't fail, and a conversion between interfaces keeps what the
+  function throws. Core's methods that take callbacks (`map`, `filter`,
+  `reduce`, `join`, `sorted`, `sort`, `forEach`, and `Map`'s
+  `toListWith`) and std's `Regex.replace` are generic this way:
 
   ```temper
-  let mapAll<T, R, E>(xs: List<T>, f: fn (T): R throws E): List<R> throws E
+  let mapAll<T, R, E>(xs: List<T>, f: Mapper<T, R, E>): List<R> throws E
   ```
 
   A generic class's constructor may throw one of its class's type
@@ -979,7 +985,14 @@ all seven.
 - **Rust and C++:** `Result<T, E>` and `Expected<T, E>`, with
   `Infallible` and `core::Never` for "can't fail", and "try" forms of
   core's callback methods (`try_map`, `List::tryMap`), extensions
-  included.
+  included. A value whose type is a `@fun` interface with an error
+  parameter returns a result even where that parameter is
+  `Never<Error>`, wherever it's kept, so generic code over the error
+  parameter takes lists and builders of such values as they are; one
+  of an interface without an error parameter is plain. Converting
+  between the two wraps the function, adding or unwrapping the result.
+  A function literal or reference written as a core method's callback,
+  where it can't fail, stays plain and calls the method's plain form.
 - **Panics** are each runtime's own (Java's `AssertionError`, a Python
   `BaseException`, C#'s `Panic`, plain `Error`s and strings on
   JavaScript and Lua, Rust's `panic!`); division by zero is checked by
@@ -1004,8 +1017,8 @@ all seven.
 - **Rethrowing:** C# writes `throw;` for its `catch` clause's own error
   and `throw Core.Rethrow(e);` (`ExceptionDispatchInfo`) for another
   existing one, so stack traces survive.
-- **Handlers that can't fail** are their bodies, and code where nothing
-  fails has no try forms.
+- **Handlers that can't fail** are their bodies, and callbacks written
+  at core's methods where nothing fails use no try forms.
 - **Size and speed:** compiler binary +5.7% and std build time +5–6%
   against `main` (CI's pr-stats, 2026-11-30). Generated core and std
   for all seven backends (a one-file library using std/json,
@@ -1092,8 +1105,7 @@ print `'not a color' fails to parse: unknown color name`.
 - **`try` through non-escaping lambdas,** once
   [RFC 693](../693-escaping-fns/README.md) lets a callee promise not to
   keep one (like Kotlin's inline lambdas, which allow non-local
-  `return`), and once function types can carry an error type, as
-  [RFC 667](../667-fun-types/README.md)'s `@fun` interfaces may.
+  `return`); `@fun` interfaces already carry the error type it needs.
 - **std regex's `RegexNode.replace`** as a generic extension, so its
   callbacks may fail too.
 - **Explicit causes,** compatible to add later: `new E(…) from x` sets

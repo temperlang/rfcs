@@ -8,14 +8,15 @@ draft for Tom; nothing here is decided. Builds on
 
 ## In one paragraph
 
-Each library keeps one small text file, its **API summary**, in
-`temper.keep/` beside its sources, committed with them. It lists every
+Each library keeps its **API summary** in `temper.keep/` beside its
+sources, committed with them: small text files, one per module, so a
+change's diff sits in the file for the module that changed. It lists every
 public declaration as Temper sees it (names, signatures, shape-changing
 decorators), never bodies, host names, or anything per backend. Each
 build writes the summary afresh and reports how it differs from the kept
 one, with each change classed as compatible, a silent break, or a loud
-break, plus hazards. The header carries the version bump the changes
-since the last release need. Committing the file is how an author
+break, plus hazards. A separate release file carries the version bump
+the changes since the last release need. Committing the files is how an author
 accepts a change, and a release must bump at least that much. Backends
 promise, through a short list of obligations, that a change the summary
 calls compatible stays compatible for their hosts.
@@ -26,11 +27,16 @@ Rules have numbers for reading order and names for citing.
 
 ### What's kept
 
-- **K1. One summary per library** (`one-summary`). A library's summary
-  is `temper.keep/api` (*Open:* file name; the directory's name)
-  in the library's root directory. Nothing else in `temper.keep/` is
-  read, and the compiler never treats its contents as sources (as
-  today).
+- **K1. One summary per library, split by module** (`one-summary`). A
+  library's summary is in `temper.keep/` (*Open:* the directory's name)
+  in the library's root directory: `temper.keep/release`, with the
+  format version, the library's name, its last released version, and
+  the pending bump (K13); and `temper.keep/api/MODULE`, one file per
+  module that has public declarations, its path following the module's
+  path. A file whose module has gone is deleted. Other names in
+  `temper.keep/` are reserved for later records (such as Q10's
+  referents in compat-changes) and not read; the compiler never treats
+  its contents as sources (as today).
 - **K2. Written by builds, committed by authors** (`build-writes`).
   `temper build` and `temper test` write the summary when it would
   differ, after the report (K12). Authors commit it like source; it's
@@ -63,10 +69,9 @@ Rules have numbers for reading order and names for citing.
   a `var`, as `var x: T`. Types are written as core names them. So a
   change the contract calls equivalent (a field becoming a computed
   getter) leaves the summary unchanged.
-- **K8. The form** (`summary-form`). A header line with the format
-  version, the library's name, its last released version, and the
-  pending bump (K13). Then, per module, a `module` line and its
-  declarations, sorted by name (byte order), one per line, in
+- **K8. The form** (`summary-form`). `release` is one line, as K1
+  lists. Each module's file starts with a line giving the format version,
+  then its declarations, sorted by name (byte order), one per line, in
   Temper-like syntax; a type's members are indented under it, sorted
   too (constructor first).
   A default shows as `= …`, an interface member's body as `{…}`.
@@ -109,7 +114,7 @@ Rules have numbers for reading order and names for citing.
   silent breaks, and loud breaks as breaking; lax counts silent and
   loud breaks. The needed bump: none if the summary is unchanged; minor
   if nothing counts as breaking; major otherwise (one step less for
-  0.x: minor becomes patch, major becomes minor). The header's pending
+  0.x: minor becomes patch, major becomes minor). The release file's pending
   bump is the largest needed since the last release; it only grows
   until a release resets it. *Open:* a change reverted within a release
   cycle leaves the bump raised; fine, or worth keeping the released
@@ -203,10 +208,16 @@ growing sealed hierarchies, `@overload`).
 
 ### The form, by example
 
+`temper.keep/release`:
+
 ```text
 temper.keep 1 library shapes released 0.3.0 pending minor
+```
 
-module shapes
+`temper.keep/api/shapes`:
+
+```text
+temper.keep api 1
 class Circle extends Shape
   new(radius: Float64)
   area: Float64

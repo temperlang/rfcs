@@ -346,6 +346,20 @@ release notes, not something libraries discover.
   new default that matches an implementor's member, across versions.
 - **Q8. Java 8 and `sealed`.** O2 needs Java 17; does Java 8 output
   document the exception instead?
+- **Q10. Dependents' referents** (Shaw's idea). The summary is the
+  producer's view: it classes adding an overload or an inherited member
+  as a silent break for *any* caller. A dependent could also keep, in
+  its own `temper.keep`, what each of its cross-library references
+  resolved to. Recompiling against a new dependency version then names
+  exactly which of its own uses now resolve elsewhere, the one kind of
+  break that still compiles. It says nothing about whether a release is
+  compatible in general, and nothing for host code, which Temper never
+  sees; hosts rely on the obligations (O1–O10) instead. To keep it small
+  and its diffs quiet, record only references whose resolution can
+  shift (overload sets, inherited members, extensions), not every
+  reference. They'd go in their own files, say `temper.keep/uses/MODULE`
+  for each of the dependent's modules, apart from its `api` files, so a
+  dependency upgrade's diff shows only there.
 - **Q9. Names of the levels,** and whether a project can lower the
   level for some declarations (an `@unstable` marker) rather than all.
 
