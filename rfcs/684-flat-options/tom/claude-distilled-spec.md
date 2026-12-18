@@ -244,6 +244,35 @@ written out, as `I<Foo>`; "inferred" means one inference picks.
   ==, interpolation, methods, is, as, or other types"; testkit `flat-options`
   ("Agnostic values").
 
+- **F13a. What a bounded value allows** (`bounded-values`).
+  **Proposed:** a value of a nullable or non-nullable formal has its
+  bounds' members (`nullable-narrowing` once checked), but:
+  - `==` and `!=` with it as an operand are errors for now, even with a
+    bound such as `Equatable<U>` or `MapKey<U>`, unless the other
+    operand's class has an `==` that takes it, as `bar == u` for
+    `<U extends Bar>`. How a bound gives a formal its operators is
+    [RFC 670](../../670-type-associated-operators/README.md)'s to settle,
+    so this waits for it; allowing it later is compatible. A null check
+    (`null-checks`) isn't a comparison.
+  - `"${u}"` calls a `toString()` taking nothing and giving a `String`
+    that one of its bounds has: the first such bound in order, following
+    bounds that are formals. A `V` shows as `null` where it's null.
+    Without such a bound, it's an error.
+
+  ```temper
+  let same<U extends MapKey<U>>(a: U, b: U): Boolean { a == b }
+  // Can't compare U values, as U is a type formal; pass a Comparator<U> to compare them
+  let show<U extends AnyValue>(u: U): String { "${u}" }
+  // Can't show a U in a string, as no bound of U has a toString(); pass a Mapper<U, String> to show it
+  interface Shown { public toString(): String; }
+  let label<U extends Sized & Shown, W extends U>(w: W): String { "${w}" }
+  ```
+
+  *Tests:* "a bounded formal's values: no == or != yet", "a bounded
+  formal's values show by a bound's toString()", "a bounded formal's
+  values without a toString() don't show"; testkit `flat-options`
+  ("Several bounds").
+
 ## Defaults
 
 - **F14. No implicit bound** (`no-implicit-bound`). A bare `<T>` has

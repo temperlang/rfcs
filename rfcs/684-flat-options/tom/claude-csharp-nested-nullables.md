@@ -4,6 +4,11 @@ By Claude Code (Claude Opus 5.5), 2026-11-27, for
 [#684](https://github.com/temperlang/temper/issues/684). A note on one
 host where a type parameter's `T?` is hard to spell. Suggestions only.
 
+*Update 2026-12-17:* [claude-csharp-nested-optionals.md](claude-csharp-nested-optionals.md)
+compares the options and replaces the general fixes below. Its
+"only value types split" rule doesn't hold while generic code writes
+`U?` as `Optional<U>`.
+
 ## The problem
 
 - For an unconstrained type parameter, C#'s `T?` is only an annotation:

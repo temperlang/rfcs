@@ -21,7 +21,7 @@ Callers handle the error with `orelse` or `catch (e)`, or pass it on,
 marking each call that passes it on with `try`. Errors carry a message
 and a cause, and each backend shows them in its host's idiom. Bugs
 panic, and nothing in Temper catches a panic. `Bubble` is gone. The
-[Specification](#specification) gives the rules, S1 to S17, each
+[Specification](#specification) gives the rules, S1 to S18, each
 with a name.
 
 ## Background
@@ -705,9 +705,45 @@ let sign(text: String): Int throws SignError {
   `host-error-tests`' and `host-errors`' "generator step" (a host's
   exception, and a panic), and `host-exceptions`' "An await".
 
+- **S16. Hosts pass plain functions where nothing fails**
+  (`plain-host-roles`). Where errors are results (Rust and C++, as
+  [Implementation notes](#implementation-notes) says), a parameter of an
+  exported function or constructor, or of a public method, whose type
+  is a `@fun` interface with a `Never<Error>` error parameter, takes a
+  plain function from hosts: `Arc<dyn Fn(i32) -> i32>`,
+  `std::function<int32_t(int32_t)>`. It's made a role once, on entry.
+  - Results, properties, optional and nullable parameters, roles whose
+    error parameter is generic, and roles inside type arguments, such as
+    lists, stay roles, returning results.
+  - A method that overrides others takes each such parameter as they
+    do, if they agree, and plain otherwise. It never depends on later
+    overrides, so every library sees one form for a method.
+  - Where a method overrides others of both forms, as in a diamond of
+    interfaces, each form it doesn't have gets a bridge that converts
+    the argument and calls it. C++ hosts calling such a class's method
+    directly pass a `std::function`, as a bare lambda fits both.
+  - Backends where errors are exceptions have one form already.
+
+  ```temper
+  export interface Scales { public applied(f: Mapper<Int, Int>): Int; }
+  export class Scaled(public n: Int) extends Scales {
+    public applied(f: Mapper<Int, Int>): Int { f(n) }
+  }
+  console.log(new Scaled(7).applied(fn (x: Int): Int { x * 2 }).toString());
+  // logs: 14
+  ```
+
+  In Rust, `Scaled::applied` takes `Arc<dyn Fn(i32) -> i32 + Send +
+  Sync>`; in C++, `std::function<int32_t(int32_t)>`.
+
+  *Tests:* testkit `async-turns` ("plain" shapes), with the Rust and C++
+  host tests' `interop` passing plain closures; testkit `modules` and
+  `imports-library` (interfaces of both forms, one-library and
+  cross-library diamonds, and redeclaring chains).
+
 ### Removed
 
-- **S16. No `Bubble`** (`no-bubble`). `Bubble`, `bubble()`, and `throws
+- **S17. No `Bubble`** (`no-bubble`). `Bubble`, `bubble()`, and `throws
   Bubble` are undeclared names, each saying how to migrate: declare an
   error type, return `null`, or `panic()`. `try` and `catch` are
   reserved words: they are never names, so spelling a declaration,
@@ -743,7 +779,7 @@ let sign(text: String): Int throws SignError {
   and nym catch are names anywhere", and "try and catch are reserved:
   always operators, never names".
 
-- **S17. No hidden failures** (`no-hidden-failures`). A member that
+- **S18. No hidden failures** (`no-hidden-failures`). A member that
   Temper calls with no call written can't declare `throws`: a getter
   (a property read), a setter (a property assignment), and `toString()`
   (string interpolation, which calls a `toString` that isn't static
@@ -922,7 +958,7 @@ anything that retires the *Bubble* type. This proposal breaks existing
 code:
 
 - `Bubble`, `bubble()`, and `throws Bubble` are gone, each with a
-  message saying how to migrate (S16 `no-bubble`).
+  message saying how to migrate (S17 `no-bubble`).
 - Core's and std's functions that bubbled throw typed errors (S3
   `core-std-errors`), and their callers need `try` where errors
   propagate (S5 `try-marks-propagation`); regex `find`
@@ -993,6 +1029,9 @@ all seven.
   between the two wraps the function, adding or unwrapping the result.
   A function literal or reference written as a core method's callback,
   where it can't fail, stays plain and calls the method's plain form.
+- **Plain roles for hosts** are as `plain-host-roles` says: tmpl's
+  `plain_roles` pass decides each method's form, and Rust and C++ write
+  the bridges.
 - **Panics** are each runtime's own (Java's `AssertionError`, a Python
   `BaseException`, C#'s `Panic`, plain `Error`s and strings on
   JavaScript and Lua, Rust's `panic!`); division by zero is checked by
@@ -1034,7 +1073,7 @@ all seven.
    rules that stand without declared errors (S9
    `jumps-are-expressions` to S13 `temper-source-traces`, with S11
    `bugs-panic`'s panics), then error types, handlers, and `try` (S1
-   `error-types` to S8 `handlers-across-jumps`, and S16 `no-bubble`),
+   `error-types` to S8 `handlers-across-jumps`, and S17 `no-bubble`),
    error parameters (S14 `error-parameters`), and the boundaries (S15
    `boundary-wrapping`).
 3. **Migrate the showcase libraries** from their declared-errors
