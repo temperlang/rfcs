@@ -260,8 +260,8 @@ NAME-VERSION/
                        published
     dependencies.json  later: Temper libraries and host packages, by digest
     workspace.json     later: the work root's settings, the build's options
-  readmes/             READMEs given with `--readme`, by their file names;
-                       for readers, not built from
+  readmes/             READMEs its extras give (`--bundle-extras`), by
+                       their file names; for readers, not built from
   workroot-snapshot/   the files the build read, by their paths under the
                        work root
   temper.out/BACKEND/  each backend's translation
@@ -419,8 +419,8 @@ without build identifiers, and later the library's organization too.
 The file name, `NAME-VERSION.tar.gz`, is that address.
 
 - **One bundle per library.**  Libraries that share a repository, like
-  kelpto's four, are bundled and published one by one, each under its own
-  name, even when they're built together.
+  kelpto's four, are built together, by one `temper bundle`, but each
+  gets a bundle of its own, published under its own name.
 - **Everything must agree, or the bundle is refused.**  The file name, the
   tarball's one top directory, `bundle.json`'s `name` and `version`, the
   version in the snapshot's `config.temper.md`, and the library and version
@@ -448,10 +448,32 @@ The file name, `NAME-VERSION.tar.gz`, is that address.
 Bundles are made by the compiler, not by a separate tool:
 
 ```
-temper bundle [--library NAME] [-b BACKEND]... [-o DIR] [--prod]
+temper bundle [--exclude-library NAME]... [--bundle-extras JSON] [-b BACKEND]... [-o DIR] [--prod]
 ```
 
-- **It finds what the library uses.**  Only the library and the libraries
+- **It takes the work root, as other commands do.**  It builds the work
+  root once and writes a bundle for each library in it, but those
+  `--exclude-library` names, such as examples or tools a project doesn't
+  publish.  No bundle is written if any library to bundle, or one it
+  uses, fails to build.
+- **Extras are what's bundled but isn't source.**  `--bundle-extras`
+  gives them as JSON keyed by library name; for now, the only extra is
+  `readmes`, a list of paths:
+
+  ```json
+  {
+    "foo-core": { "readmes": ["README.en.md", "README.fr.md"] },
+    "foo-featurebar": { "readmes": ["src/bar/README.en.md"] }
+  }
+  ```
+
+  Extras may live outside the work root, as a README about a whole
+  project does, or be files a scan for sources wouldn't find, so they're
+  given, not found.  A key it doesn't know is an error, so a misspelling
+  doesn't quietly leave something out.  The same object can grow to
+  carry licenses and the like; if projects keep it in a file, a
+  `--bundle-extras-file` can follow.
+- **It finds what each library uses.**  Only the library and the libraries
   it uses, directly or not, are copied, each as the build read it, so other
   libraries in the work root can't change or break the bundle, and no list
   of dependencies has to be given.
@@ -524,7 +546,16 @@ temper bundle [--library NAME] [-b BACKEND]... [-o DIR] [--prod]
   `skip-worktree`, and can't speak for dependencies in other repositories.
   The publishing workflow refuses a bundle that lists any file.  Outside
   Git, nothing is compared and nothing is listed, so the snapshot's
-  `dirHash` is the source's only identity.  Release flows never need uncommitted files: `temper bump` is
+  `dirHash` is the source's only identity.
+- **Git is optional, and asked little.**  Temper doesn't need version
+  control, and a project may use Git, something compatible like jj, or
+  something else, such as Mercurial.  `temper bundle` asks Git only for
+  the commit checked out, the top of the repository holding a file, its
+  object format, and the ids a commit's tree lists; it never reads a
+  file through Git, but hashes the bytes the build read as Git names a
+  file's content, and compares ids.  Without Git, as where it isn't
+  installed, bundles are the same but name no commit, and the compiler's
+  tests check exactly that.  Release flows never need uncommitted files: `temper bump` is
   committed and tagged before the workflow checks out the tag.
 - **Anyone can run it.**  A maintainer sees exactly what would be
   published, on any platform `temper` runs on, without the action.
@@ -775,7 +806,9 @@ accident; the backends; and the Temper version.
    can drop it, as when its tests run on every push anyway.
 3. **Build job:** a fresh checkout, a compiler downloaded and checked
    against a known digest (never from the Actions cache), and
-   `temper bundle --prod`, once the test job, if any, passes.  Read-only
+   `temper bundle --prod`, excluding the repository's libraries that
+   aren't listed and passing the project's extras, once the test job, if
+   any, passes.  Read-only
    permissions.  It runs
    the compiler, which may evaluate library code at compile time, so it
    holds no tokens.  That code could write anything into the bundle, but
@@ -948,9 +981,10 @@ First cut, to unblock publishing and seeding:
    checks it and records the version (`model/publishing.temper.md`), and
    seeds a local database with Vale's own libraries through it.
 3. *Mostly done:* `temper bundle`, with the format in a crate a registry
-   can use too (`temper-bundle`): `bundle.json` with each part's digest and
-   the commit, `tools.json`, the check against the commit, and names
-   without build identifiers.  Its digests agree with `bundle.py`'s for the
+   can use too (`temper-bundle`): a bundle for each library in the work
+   root, `bundle.json` with each part's digest and the commit,
+   `tools.json`, the check against the commit, with Git optional, extras,
+   and names without build identifiers.  Its digests agree with `bundle.py`'s for the
    same files, though `bundle.py` predates the current layout.  Still to
    do: Vale's upload checks calling `temper-file-names` rather than its
    own.
