@@ -72,21 +72,21 @@ What differs:
 
 ### Decisions
 
-RFC 664's decisions are its own, cited as "RFC 664's D1". *Rationale* gives each one's reasons.
+RFC 664's decisions are its own, cited as "RFC 664's D1". *Rationale* gives each one's reasons. Nothing here is decided yet; each row's status says what deciding it takes: *open* needs the team's sign-off, *proposed* is uncontested and taken unless someone objects, and *conditional* waits on another RFC.
 
-| | Question | Proposed | Main alternative | Sign-off needed |
+| | Question | Proposed | Main alternative | Status |
 |---|---|---|---|---|
-| D1 | Name | `Bytes`, `BytesBuilder` | `Blob`, as RFC 670 writes; in JavaScript, `Blob` is a different, asynchronous Web API type | yes, with one codec name for RFCs 664, 665, and 670 (`BinaryCodec<T>` or `ByteCodec`) |
-| D2 | Where | core, connected like `String`; the rest in `std/binary` | all of it in std | no |
-| D3 | Fixed-width numbers | widths on the accessors; values in `Int`, `Int64`, `Float64`; u32 in `Int64` on every backend | new types `UInt8` ... `UInt64`, `Float32`; u32 as `Float64` or `Int` bits on JavaScript | yes, with its JavaScript cost |
-| D4 | A slice type | none: `slice` returns `Bytes`, clamped as `List.slice`, the one member that clamps | `BytesSlice`, as RFC 670's `BlobSlice`; or a `slice` that panics past the end | no |
-| D5 | Byte order | paired names in core, `getU16Be`/`getU16Le`, with no `Endian` enum | an `Endian` enum argument | yes; RFC 664's `@be`/`@le` follows from it |
-| D6 | Failures | misuse panics; bad input throws a declared error (RFC 164) | everything panics, or everything throws | yes, the error types of `failures` |
-| D7 | Mutable host arrays | host code must not change bytes it passed or got back; the copies that enforce it are their own RFC, with RFC 676's lists | trust host code, undocumented; or copy on every exported call | yes |
-| D8 | Equality | `==` compares contents; not a `MapKey` | identity | no |
-| D9 | UTF-8 | strict and lossy; lone surrogates as U+FFFD; output identical everywhere | each host's own behavior | no |
-| D10 | Literals | `hex"de ad"`, a builtin tag, checked at compile time, built once per module | `fromHex` at run time only | no |
-| D11 | u64 accessors | none: u64 values read and write through the i64 accessors | `getU64BitsBe` and the like, as the branch has them, six members connected to the i64 ones' functions | yes, as the branch has them |
+| D1 | Name | `Bytes`, `BytesBuilder` | `Blob`, as RFC 670 writes; in JavaScript, `Blob` is a different, asynchronous Web API type | open, with one codec name for RFCs 664, 665, and 670 (`BinaryCodec<T>` or `ByteCodec`) |
+| D2 | Where | core, connected like `String`; the rest in `std/binary` | all of it in std | proposed |
+| D3 | Fixed-width numbers | widths on the accessors; values in `Int`, `Int64`, `Float64`; u32 in `Int64` on every backend | new types `UInt8` ... `UInt64`, `Float32`; u32 as `Float64` or `Int` bits on JavaScript | open, with its JavaScript cost |
+| D4 | A slice type | none: `slice` returns `Bytes`, clamped as `List.slice`, the one member that clamps | `BytesSlice`, as RFC 670's `BlobSlice`; or a `slice` that panics past the end | proposed |
+| D5 | Byte order | paired names in core, `getU16Be`/`getU16Le`, with no `Endian` enum | an `Endian` enum argument | open; RFC 664's `@be`/`@le` follows from it |
+| D6 | Failures | misuse panics; bad input throws a declared error | everything panics, or everything throws | conditional on RFC 164 reaching `main`; open for the error types of `failures` |
+| D7 | Mutable host arrays | host code must not change bytes it passed or got back; the copies that enforce it are their own RFC, with RFC 676's lists | trust host code, undocumented; or copy on every exported call | open |
+| D8 | Equality | `==` compares contents; not a `MapKey` | identity | proposed |
+| D9 | UTF-8 | strict and lossy; lone surrogates as U+FFFD; output identical everywhere | each host's own behavior | proposed |
+| D10 | Literals | `hex"de ad"`, a builtin tag, checked at compile time, built once per module | `fromHex` at run time only | proposed |
+| D11 | u64 accessors | none: u64 values read and write through the i64 accessors | `getU64BitsBe` and the like, six members connected to the i64 ones' functions | open |
 
 ### Specification
 
@@ -118,7 +118,9 @@ Appends and overwrites: `length`, `append(bytes)`, `appendUtf8(text)`, `toBytes(
 | f32 | `getF32Be`, `getF32Le` | `Float64`, exactly | `appendF32Be`, ... (`same-bits`) |
 | f64 | `getF64Be`, `getF64Le` | `Float64` | `appendF64Be`, ... |
 
-u64 values of 2^63 and above read as negative `Int64`s with the same bits; `std/binary` compares, divides, and prints them as unsigned (`std-binary`). The branch also has `getU64BitsBe`, `getU64BitsLe`, and their appends and sets, which D11 drops.
+u64 values of 2^63 and above read as negative `Int64`s with the same bits; `std/binary` compares, divides, and prints them as unsigned (`std-binary`).
+
+On JavaScript an `Int64` is a `bigint`, so each u32, i64, and u64 read allocates one, about 90 times the cost of a plain read (*Benchmarks*). Code that reads 32 bits at a time in a loop, as a checksum does, reads `getI32Be` and works on the bits as unsigned with `std-binary`'s `Int` helpers.
 
 *Tests:* `bytes` "Every width, both byte orders, at their bounds" and "Reads give the same values back".
 
@@ -169,6 +171,8 @@ Pairs of hexadecimal digits, either case, with spaces between pairs, as a builti
 #### B9. Equality is by content (`content-equality`)
 
 `a == b` is core's `Bytes.eq`, connected to the host's comparison (`Arrays.equals`, `SequenceEqual`, a loop in JavaScript, vector `==` in C++). `Bytes` isn't a `MapKey`.
+
+Content equality holds in Temper code only. Host code comparing two `byte[]`s or `Uint8Array`s with its own `==`, or keying a host map by them, compares identity on Java, C#, and JavaScript, so two equal `Bytes` a library gives it may look different there.
 
 *Tests:* "Bytes isn't a map key"; `bytes`' second line.
 
@@ -226,21 +230,23 @@ A read that throws leaves the reader's `position` where it was. Messages are 164
 
 #### B14. Host code doesn't change bytes it passed or got (`host-obligation`)
 
-On the backends whose host bytes can change (JavaScript, Java, C#, and Python's `bytearray` passed for `bytes`), host code must not change an array after passing it to a library, nor one a library gave it, as the library may keep it. Each backend's host docs say so (*Documentation*). [Copies at the host boundary](host-boundary.md) proposes copying where a library keeps such bytes, so that a host that breaks this rule can't change them; it's built on the same branch, and its own sign-off is D7.
+On the backends whose host bytes can change (JavaScript, Java, C#, and Python's `bytearray` passed for `bytes`), host code must not change an array after passing it to a library, nor one a library gave it, as the library may keep it. Each backend's host docs say so (*Documentation*).
+
+What breaks when host code does: the library's `Bytes` changes under it, which Temper code assumes can't happen (`deeply-immutable`). A header it parsed and kept no longer matches the bytes it holds, two values that were `==` stop being so, and, since a `hex` literal is one constant per module (`hex-literals`), a write to bytes the library gave out from one changes that literal everywhere it's used. [Copies at the host boundary](host-boundary.md) proposes copying where a library keeps such bytes, so that a host that breaks this rule can't change them; it's built on the same branch, and its own sign-off is D7.
 
 #### B15. `std/binary` (`std-binary`)
 
 All Temper, no connected members:
 
-- `BytesReader(bytes, position = 0)`, its bytes private: `position`, `remaining`, `readU8()` ... `readF64Le()` as `width-in-name`, `readBytes(count)`, `skip(count)`, `readUleb128()`, `readZigzag()`, each throwing as `failures` says. A negative position or count panics. A position past the end is accepted, and every read from it throws `Truncated` (proposed, not built: the branch panics), so a parser can seek to an offset read from its input, as TIFF's and ZIP's are, without checking it first.
+- `BytesReader(bytes, position = 0)`, its bytes private: `position`, `remaining`, `readU8()` ... `readF64Le()` as `width-in-name`, `readBytes(count)`, `skip(count)`, `readUleb128()`, `readZigzag()`, each throwing as `failures` says. A negative position or count panics. A position past the end is accepted, with no bytes `remaining`, and every read from it throws `Truncated`, so a parser can seek to an offset read from its input, as TIFF's and ZIP's are, without checking it first.
 - Hex: `toHex(bytes)` (lower case, from a digit table), `fromHex(text)` (either case, no spaces, an even count).
 - Base64, RFC 4648 [15], in one pass: `toBase64`/`fromBase64` (standard alphabet, padded) and `toBase64Url`/`fromBase64Url` (URL alphabet, unpadded). Decoders are strict: they reject characters outside the alphabet, whitespace, padding other than encoding gives, and leftover bits that aren't zero (which RFC 4648 section 3.5 lets a decoder do).
 - Varints: `appendUleb128(builder, v)`, `appendZigzag(builder, v)`, `zigzagEncode`, `zigzagDecode`, on `Int64` bits. A varint longer than ten bytes, or whose tenth byte holds more than one bit, throws `VarintTooLong`.
-- Unsigned `Int64`: `compareUnsigned`, `divUnsigned`, `remUnsigned` (both panic on a zero divisor, as integer `/` does: proposed, not built, as the branch fails as data), `toUnsignedString`.
+- Unsigned `Int64`: `compareUnsigned`, `divUnsigned`, `remUnsigned` (both panic on a zero divisor, as integer `/` does), `toUnsignedString`.
 - Unsigned 32-bit arithmetic on an `Int`'s bits (proposed, not built): `toUnsigned64(i: Int): Int64`, `compareUnsigned32`, `divUnsigned32`, `remUnsigned32`. These are operations, not a second way to read a u32: `getU32Be` still gives an `Int64`, and `getI32Be` the same 32 bits as an `Int`, which these read as unsigned. Checksums and hashes that work on 32 bits at a time use them and never make an `Int64`, a `bigint` per value on JavaScript (D3).
 - The error types of `failures`.
 
-*Tests:* `binary-std`: RFC 4648 section 10's base64 and base16 vectors for every prefix of "foobar" [15]; strict base64 rejecting whitespace, short and long padding, data after padding, non-zero leftover bits, the URL alphabet's `_` in standard input, and one leftover character; `FF FE` as `//4=` and `__4`; LEB128's 624485 as `E5 8E 26` [16] and protobuf's 150 as `96 01` [17]; all-ones as ten bytes; zigzag's table [17]; a varint too long and one truncated, each leaving the reader where it was; a short typed read leaving the position; and the unsigned helpers at 0xFFFFFFFFFFFFFFFF.
+*Tests:* `binary-std`: RFC 4648 section 10's base64 and base16 vectors for every prefix of "foobar" [15]; strict base64 rejecting whitespace, short and long padding, data after padding, non-zero leftover bits, the URL alphabet's `_` in standard input, and one leftover character; `FF FE` as `//4=` and `__4`; LEB128's 624485 as `E5 8E 26` [16] and protobuf's 150 as `96 01` [17]; all-ones as ten bytes; zigzag's table [17]; a varint too long and one truncated, each leaving the reader where it was; a short typed read leaving the position; a reader starting past the end; and the unsigned helpers at 0xFFFFFFFFFFFFFFFF.
 
 #### B16. One encoding everywhere (`one-encoding`)
 
@@ -260,8 +266,8 @@ The `bytes-matrix` program writes every width, both byte orders, at the edges of
 
 ### Proposed, not built
 
-- **Declared errors** (`failures`): the branch's failures are `throws Bubble`, one private helper per reason, so moving to RFC 164 is one `throw new X(…)` per helper and the signatures in the table, once 164's branch is on `main`; with it, the zero divisor's panic, and `fromHex`'s odd count as `Truncated`.
-- **A reader position past the end,** and **the u32 helpers over `Int`** (`std-binary`).
+- **Declared errors** (`failures`): the branch's failures are `throws Bubble`, one private helper per reason, so moving to RFC 164 is one `throw new X(…)` per helper and the signatures in the table, once 164's branch is on `main`.
+- **The u32 helpers over `Int`** (`std-binary`).
 - **D11:** dropping the `U64Bits` accessors, and RFC 664's `@u64` using the i64 ones.
 - **JavaScript reads within 2 times of hand-written code:** the gap left is a call and a bounds check per read; inlining reads into the loop, or one check hoisted out of it, is the translator's work.
 - **Members real formats reach for first:** `BytesBuilder.appendBetween(bytes, begin, end)`, a range without a `slice` first, as `StringBuilder.appendBetween` is; `Bytes.indexOf(needle, from)`, `startsWith(prefix)`, and a lexicographic `compare(other): Int`; `BytesReader.peekU8()`, and `BytesReader.slice(count)`, a reader over the next `count` bytes that moves this one past them, for chunked formats (PNG's chunks, RIFF, protobuf's submessages); and a capacity hint, `new BytesBuilder(capacity)`, which a backend may ignore.

@@ -62,31 +62,48 @@ So 664 is retitled "Binary layouts", and the "struct type" framing goes (a sign-
 
 ### Decisions
 
-RFC 663's decisions are its own, cited as "RFC 663's D3". *Rationale* gives each one's reasons.
+RFC 663's decisions are its own, cited as "RFC 663's D3". *Rationale* gives each one's reasons. Nothing here is decided yet; each row's status says what deciding it takes: *open* needs the team's sign-off, *proposed* is uncontested and taken unless someone objects, and *conditional* waits on another RFC.
 
-| | Question | Proposed | Main alternative | Sign-off needed |
+| | Question | Proposed | Main alternative | Status |
 |---|---|---|---|---|
-| D1 | What a layout is | decorators generating a codec for a `@data` class | a struct type held by value with host memory layout | yes, and the retitling |
-| D2 | Scope of version 1 | fixed size; packed; declared order; explicit padding; one byte order per layout, overridable per field; with `stream-members` and `constant-fields` | variable-length fields, C alignment, views | no |
-| D3 | Field widths | decorators on constructor parameters (`@u8`, `@f32`, ...), values in existing types, as RFC 663's D3 | new numeric types | no |
-| D4 | Range checks | at construction | at encode | no |
-| D5 | Generated members | statics, which RFC 670's supporters can wrap, and `encode()` | instance methods only | no |
-| D6 | Spelling | 16 composable names: `@layout` with one of `@be`/`@le` on the class; widths `@u8 @i8 @u16 @i16 @i32 @u32 @i64 @u64 @f32 @f64`; `@be`/`@le` on a field; `@pad(n)`, `@checkedPad(n)`; `@count(n)`; declared in `std/binary` as bodiless declarations, as RFC 671 declares core's builtins, and imported | one decorator per combination (`@layoutBe`, `@u16Le`, `@trailingPad`, `@bytes(n)`), or `@layout(Endian.Big)`; names matched by their text, as the branch does, which also exports them as string constants | yes; follows RFC 663's D5 |
-| D7 | Decode failures | declared errors (RFC 164), each saying where | panics; a nullable result | yes |
-| D8 | The errors' types | one sealed `LayoutError` root and four classes, generated once per library that declares a layout | a root per layout, `IhdrError`, which a nested layout's decode must wrap; or one `LayoutError` in `std/binary`, which needs RFC 164 to let generated code throw another library's errors | yes, and the question to RFC 164 |
-| D9 | `@f32` values not exactly binary32 | rounded where they're stored (`roundToFloat32()`), but a finite value that would round to an infinity panics | rounding to infinity as the branch does; or a panic for any inexact value, the caller rounding first | yes |
+| D1 | What a layout is | decorators generating a codec for a `@data` class | a struct type held by value with host memory layout | open, and the retitling |
+| D2 | Scope of version 1 | fixed size; packed; declared order; explicit padding; one byte order per layout, overridable per field; with `stream-members` and `constant-fields` | variable-length fields, C alignment, views | proposed |
+| D3 | Field widths | decorators on constructor parameters (`@u8`, `@f32`, ...), values in existing types, as RFC 663's D3 | new numeric types | proposed |
+| D4 | Range checks | at construction | at encode | proposed |
+| D5 | Generated members | statics, which RFC 670's supporters can wrap, and `encode()` | instance methods only | proposed |
+| D6 | Spelling | 16 composable names: `@layout` with one of `@be`/`@le` on the class; widths `@u8 @i8 @u16 @i16 @i32 @u32 @i64 @u64 @f32 @f64`; `@be`/`@le` on a field; `@pad(n)`, `@checkedPad(n)`; `@count(n)`; declared in `std/binary` as bodiless declarations, as RFC 671 declares core's builtins, and imported | one decorator per combination (`@layoutBe`, `@u16Le`, `@trailingPad`, `@bytes(n)`), or `@layout(Endian.Big)`; names matched by their text, as the branch does, which also exports them as string constants | open; follows RFC 663's D5 |
+| D7 | Decode failures | declared errors (RFC 164), each saying where | panics; a nullable result | conditional on RFC 164 reaching `main` |
+| D8 | The errors' types | one sealed `LayoutError` root and four classes, generated once per library that declares a layout | a root per layout, `IhdrError`, which a nested layout's decode must wrap; or one `LayoutError` in `std/binary`, which needs RFC 164 to let generated code throw another library's errors | open, and conditional on RFC 164's answer on generated code |
+| D9 | `@f32` values not exactly binary32 | rounded where they're stored (`roundToFloat32()`), but a finite value that would round to an infinity panics | rounding to infinity; or a panic for any inexact value, the caller rounding first | open |
 
 Also needed, from RFC 694: **no copy of a layout skips its constructor,** and its C5 allows a layout's checks and D9's conversion before the stores (*Effect on other RFCs*, 694). Without it a spread builds a layout value that can't encode, on the backends with native copies.
 
 ### Specification
 
-Syntax is a proposal until signed off. Each rule has a number, for reading order, and a name, which stays put when rules are added or reordered: cite rules by name, as `field-layouts`. A rule, or the part of one, marked *proposed, not built* isn't on the branch yet. Each names its tests: settle cases in the compiler's `crates/temper-frontend/tests/settle/layouts.cases` (trees and diagnostics) and `settle-std/layouts.cases` (runs, some ending in panics), quoted by name, and the testkit program `crates/temper-be-testkit/programs/layouts.temper.md`, which every backend runs against one expected log, quoted by its log lines. The settle cases' titles still start with the rules' numbers ("L5: …"); renaming them by the rules' names is due with the next change to them.
+Syntax is a proposal until signed off. Each rule has a number, for reading order, and a name, which stays put when rules are added or reordered: cite rules by name, as `field-layouts`. A rule, or the part of one, marked *proposed, not built* isn't on the branch yet. Each names its tests: settle cases in the compiler's `crates/temper-frontend/tests/settle/layouts.cases` (trees and diagnostics) and `settle-std/layouts.cases` (runs, some ending in panics), quoted by name, and the testkit program `crates/temper-be-testkit/programs/layouts.temper.md`, which every backend runs against one expected log, quoted by its log lines.
+
+#### Where each rule stands
+
+Whether each rule is built, and whether it holds up merging the `rfc-664-and-663` branch:
+
+| Rule | Status | Holds up the merge? |
+|---|---|---|
+| `layout-shape` to `not-in-v1` (L1 to L8) | built, but `layout-shape`'s declared names (D6) | no |
+| `stream-members`, `constant-fields` (L11, L13) | proposed for version 1, not built | no: they add members, so they can follow |
+| `decode-errors` (L12) | conditional on RFC 164; the branch throws `Bubble` | no: the branch merges with `Bubble`, and moves to declared errors with the rest of core and std |
+| `layout-is-api`, `fast-paths` (L9, L10) | later | no |
+
+#### The contract in one place
+
+Constructing a layout value, and so encoding one, panics on a value its fields can't hold: that's the caller's bug (`checked-construction`). Decoding throws a declared error for bytes that aren't a valid encoding: that's bad input (`decode-errors`). Every value that constructs encodes, and every encoding decodes to an equal value (`decode-constructs`). The other way is lossy by design: unchecked padding comes back as zeros and NaN payloads as the canonical NaN, so bytes that decode don't always encode back to themselves.
 
 #### L1. A layout is a `@data` class with `@layout` and one byte order (`layout-shape`)
 
 `@layout` and exactly one of `@be`/`@le` on a class marked `@data` whose every property is a constructor parameter with a field layout (`field-layouts`), which declares no constructor and no other instance property, as RFC 694's S7 and S8 say. The layout checks this shape itself, since `@data` isn't implemented yet. The encoding is the properties in declaration order, each as its field layout says, with nothing between them but declared padding (`padding`). The names are `std/binary`'s declarations, imported (`let { layout, be, u32 } = import("std/binary")`) or through a namespace (`@binary.layout`), so they have docs and hover (D6; proposed, not built: the branch recognizes them by their text, on a class marked `@layout`, whether imported or not).
 
-*Tests:* "L1: a layout needs @data", "L1: a layout needs a byte order", "L1: a property without a field layout is an error naming it", "L8: type parameters, an interface, a constructor, and other properties"; settle-std "the decorators through a namespace".
+The branch's text matching has sharp edges, which D6's declarations remove: a library's own `be` or `count` doesn't change what `@be` or `@count` means on a layout; outside a class marked `@layout`, a field layout is left alone, so `@u8` on a class missing its `@layout` does nothing and says nothing; on a layout's property, a misspelled one (`@u18`) isn't a field layout, so the property is reported as needing one; and the names have no declaration, so an editor shows nothing on hover and can't go to one.
+
+*Tests:* "layout-shape: a layout needs @data", "layout-shape: a layout needs a byte order", "layout-shape: a property without a field layout is an error naming it", "not-in-v1: type parameters, an interface, a constructor, and other properties"; settle-std "the decorators through a namespace".
 
 #### L2. Field layouts (`field-layouts`)
 
@@ -104,19 +121,19 @@ Each property's type decides which it may take:
 
 Each type has one set of widths, so a value has one representation: u32 is on `Int64` only, as `Int` can't hold all of it. A width that doesn't fit the type is an error naming both and what fits; so is a second width, a second `@count`, a property with none, `@count` on anything else, and a width or `@count` written on the class. `n` (of `@count` and `@pad`) is a non-negative `Int` literal. The types are core's, named directly: one through an alias, or a class of the library named like core's, is an error.
 
-*Tests:* "L2: each width fits its type, and nothing else" (`@u32 doesn't fit property a of type Int in layout P; @u32 needs Int64`), "L2: two widths on one property", "L2: @count and @pad need a non-negative constant", "L2: Bytes and List need @count, and List its elements' width", "L2: a property typed through an alias is an error", "L2: a property whose type is named like core's must be core's"; testkit `Ints 22: ...` and `Wide 36: ...`.
+*Tests:* "field-layouts: each width fits its type, and nothing else" (`@u32 doesn't fit property a of type Int in layout P; @u32 needs Int64`), "field-layouts: two widths on one property", "field-layouts: @count and @pad need a non-negative constant", "field-layouts: Bytes and List need @count, and List its elements' width", "field-layouts: a property typed through an alias is an error", "field-layouts: a property whose type is named like core's must be core's"; testkit `Ints 22: ...` and `Wide 36: ...`.
 
 #### L3. Byte order (`byte-order`)
 
 The class's `@be` or `@le` sets it for every multi-byte field. `@be` or `@le` on a property overrides it for that property, or for a list's elements; it's an error on a one-byte width or a Boolean (one byte, which has no byte order), on `Bytes` (no byte order), or on a nested layout (which keeps its own byte order), each message saying which, and so is a second one. A layout's byte order is fixed; a format that picks its order at run time declares the layout twice, once in each order, or reads with RFC 663's reader.
 
-*Tests:* "L3: one byte order, and none on a nested layout's property or one byte", "L3: a field's byte order overrides the layout's"; testkit `Ints` (`@i16 @le`, `@i32 @le`, `@u32 @le` in an `@be` layout), `Wide` (`@f64 @be` and an `@f32 @be` list in an `@le` one), and `Point` (`@le`) inside `Shape` (`@be`).
+*Tests:* "byte-order: one byte order, and none on a nested layout's property or one byte", "byte-order: a field's byte order overrides the layout's"; testkit `Ints` (`@i16 @le`, `@i32 @le`, `@u32 @le` in an `@be` layout), `Wide` (`@f64 @be` and an `@f32 @be` list in an `@le` one), and `Point` (`@le`) inside `Shape` (`@be`).
 
 #### L4. Padding is written (`padding`)
 
 `@pad(n)` before a property puts `n` zero bytes before it, ignored when decoding; `@checkedPad(n)` makes non-zero padding a decode error (`decode-errors`). On the class, either is trailing padding. A property or class takes padding once: a second `@pad` or `@checkedPad` is an error. There's never implicit alignment. A field layout or padding name on a class that isn't a layout is left alone.
 
-*Tests:* "L5: the generated members, with sizes and offsets in place" (a class's `@checkedPad(1)`, a property's `@pad(2)` and `@checkedPad(1)`), "field decorators outside a layout are left alone"; testkit `Shape 30: ...`, "checked padding: failed", "checked trailing padding: failed", "unchecked padding: ...".
+*Tests:* "generated-members: the generated members, with sizes and offsets in place" (a class's `@checkedPad(1)`, a property's `@pad(2)` and `@checkedPad(1)`), "field decorators outside a layout are left alone"; testkit `Shape 30: ...`, "checked padding: failed", "checked trailing padding: failed", "unchecked padding: ...".
 
 #### L5. Generated members (`generated-members`)
 
@@ -128,15 +145,15 @@ public static decodeExact(bytes: Bytes): Ihdr throws LayoutError;
 public encode(): Bytes;
 ```
 
-`byteSize` is a literal, or for a layout with nested layouts a sum with their `byteSize`s. `decode` reads `byteSize` bytes from `offset`. A negative offset is a bug and panics with core's message, `index -1 out of bounds for length 3`. Any other offset may come from the input, as a file's directory of offsets does, so one with fewer than `byteSize` bytes after it throws `LayoutTruncated` (`decode-errors`), at the end and past it alike (proposed, not built: the branch panics past the end). A Boolean byte other than 0 or 1 and non-zero checked padding throw too, and so, for `decodeExact`, do bytes left over. A member named like a generated one is an error naming the generated signature.
+`byteSize` is a literal, or for a layout with nested layouts a sum with their `byteSize`s. `decode` reads `byteSize` bytes from `offset`. A negative offset is a bug and panics with core's message, `index -1 out of bounds for length 3`. Any other offset may come from the input, as a file's directory of offsets does, so one with fewer than `byteSize` bytes after it throws `LayoutTruncated` (`decode-errors`), at the end and past it alike. A Boolean byte other than 0 or 1 and non-zero checked padding throw too, and so, for `decodeExact`, do bytes left over. A member named like a generated one is an error naming the generated signature. The signatures above are `decode-errors`'; on the branch, `decode` and `decodeExact` are `throws Bubble`.
 
-*Tests:* "L5: the generated members, with sizes and offsets in place", "L5: a member named like a generated one"; settle-std "L5: an offset outside the bytes panics; one at the end fails as data", "L5: a negative offset panics with core's message", "L5: nested Point offsets as byteSize, declared after the layout using it"; testkit "point at 2: 1,2", "short: failed", "at the end: failed", "bad Boolean: failed", "exact, extra byte: failed", "prefix of longer: 1027", "no bytes, at the end: 0 decoded".
+*Tests:* "generated-members: the generated members, with sizes and offsets in place", "generated-members: a member named like a generated one"; settle-std "generated-members: an offset at or past the end fails as data", "generated-members: a negative offset panics with core's message", "generated-members: nested Point offsets as byteSize, declared after the layout using it"; testkit "point at 2: 1,2", "short: failed", "at the end: failed", "bad Boolean: failed", "exact, extra byte: failed", "prefix of longer: 1027", "no bytes, at the end: 0 decoded".
 
 #### L6. Values that can't encode are rejected at construction (`checked-construction`)
 
-The constructor checks each integer against its width's range, each `@count(n)` value's length, and each `@count(n)` list's elements' ranges, and panics on the first that fails, with a message (RFC 663's `panic-message`): `value 256 out of range for u8`, as RFC 663's appends say, and `P.tag needs length 3, not 2`. `@i32`, `@i64`, `@u64`, and `@f64` need no check. `@f32` properties, and `@f32` lists' elements, are rounded to the nearest f32 as they're stored (`roundToFloat32()`, RFC 663's `float-bits`: ties to even); rounding again changes nothing, so a decoded value equals what was encoded. A finite value that would round to an infinity panics, `value 3.5e38 out of range for f32`, as an integer past its width does (D9; proposed, not built: the branch stores the infinity). So every layout value encodes, and a bad one panics where it's made.
+The constructor checks each integer against its width's range, each `@count(n)` value's length, and each `@count(n)` list's elements' ranges, and panics on the first that fails, with a message (RFC 663's `panic-message`): `value 256 out of range for u8`, as RFC 663's appends say, and `P.tag needs length 3, not 2`. `@i32`, `@i64`, `@u64`, and `@f64` need no check. `@f32` properties, and `@f32` lists' elements, are rounded to the nearest f32 as they're stored (`roundToFloat32()`, RFC 663's `float-bits`: ties to even); rounding again changes nothing, so a decoded value equals what was encoded. A finite value that would round to an infinity panics, `value 3.4028235677973366e+38 out of range for f32` with the value as the backend prints it, as an integer past its width does (D9); an infinity is stored as itself. So every layout value encodes, and a bad one panics where it's made.
 
-*Tests:* settle-std "L6: values in range construct; a u8 out of range panics where it's made", "L6: a u16 below 0 panics", "L6: a u32 past its range panics with core's message", "L6: Bytes of the wrong length panics, naming the property", "L6: a @count list of the wrong length panics, naming the property", "L6: a @count list's element out of range panics"; testkit `layouts`' last section, which ends in the panic `value 4294967296 out of range for u32` on every backend, and its `Wide` lines (1/3 rounded at construction, so `wide.c == 1.0 / 3.0` is false).
+*Tests:* settle-std "checked-construction: values in range construct; a u8 out of range panics where it's made", "checked-construction: a u16 below 0 panics", "checked-construction: a u32 past its range panics with core's message", "checked-construction: Bytes of the wrong length panics, naming the property", "checked-construction: a @count list of the wrong length panics, naming the property", "checked-construction: a @count list's element out of range panics", "checked-construction: an f32 rounds, keeps an infinity, and panics on a finite value that rounds to one"; testkit `layouts`' last section, which ends in the panic `value 4294967296 out of range for u32` on every backend, and its `Wide` lines (1/3 rounded at construction, so `wide.c == 1.0 / 3.0` is false).
 
 #### L7. Decoding constructs (`decode-constructs`)
 
@@ -148,7 +165,17 @@ The constructor checks each integer against its width's range, each `@count(n)` 
 
 Each an error naming what's wrong: nullable properties; `var` properties, which could be set past `checked-construction`; type parameters; `String`, `Map`, and other variable-length types; a nested type that isn't a layout of the same library; a layout on an interface or on a class without `@data`; a constructor; another instance property; a layout containing itself, directly or through others, naming the chain once; a `byteSize` that doesn't fit in an `Int`. Each problem is reported once: when a nested type isn't a layout, has errors of its own, isn't core's, or is too large, the generated code that uses it becomes error nodes, so typing reports nothing further. Enum fields are left out: Temper has no enums yet, and RFC 50's declaration-order ordinals can't express the sparse codes real formats use.
 
-*Tests:* "L8: nullable, var, String, and other variable-length properties", "L8: type parameters, an interface, a constructor, and other properties", "L8: a layout containing itself, directly or not" (`Layout A contains itself: A.b is B, B.a is A`; `Layout C contains itself: C.cs is C`), "a nested property's type must be a layout".
+Each is out because version 1 is fixed-size records only, and allowing any later breaks nothing. What to do meanwhile:
+
+- **A nullable property:** a `Boolean` flag beside it, and a value that's ignored when the flag is off; or a property the caller maps to `null`.
+- **A `var` property:** construct a new value, as a `@data` class's copy does.
+- **A type parameter:** one layout per type.
+- **`String`, `Map`, and other variable-length data:** RFC 663's `BytesReader` and `BytesBuilder` for that part, beside layouts for the fixed parts; `stream-members`' `read` lets them share one reader.
+- **A nested layout of another library:** declare the same layout in this one; or decode the other library's with its own `decode`, between this library's layouts.
+- **A layout containing itself:** a count and a loop by hand, which `not-in-v1`'s fixed size can't express.
+- **An enum field:** an `Int` field of the width, compared with constants.
+
+*Tests:* "not-in-v1: nullable, var, String, and other variable-length properties", "not-in-v1: type parameters, an interface, a constructor, and other properties", "not-in-v1: a layout containing itself, directly or not" (`Layout A contains itself: A.b is B, B.a is A`; `Layout C contains itself: C.cs is C`), "a nested property's type must be a layout".
 
 #### L9. A layout is API (`layout-is-api`; proposed, not built)
 
@@ -164,7 +191,7 @@ A backend may emit faster code for a layout (a precompiled Python `struct.Struct
 
 Two more generated members, `public static encodedSize(value: Ihdr): Int`, which is `byteSize` for every version 1 layout, and `public static read(reader: BytesReader): Ihdr throws LayoutError`, which decodes at the reader's position and moves it past what it read, leaving it where it was on an error, as `BytesReader`'s own reads do (RFC 663's `std-binary`). `byteSize` is a constant and `decode(bytes, offset)` gives only the value, so a layout with one length-prefixed field fits neither: its size depends on the value, and the caller must learn where decoding stopped. With these two in version 1, a version 2 that takes such fields adds no member to the ones callers already use. `read` is also what code around a layout writes by hand, since a layout nearly always sits in a stream beside other data. The generated `read` checks what's left itself, so it throws the layout's own `LayoutTruncated`, not the reader's `Truncated`.
 
-*Tests:* once built, "L11: read moves the reader by byteSize, and leaves it on an error", "L11: encodedSize is byteSize".
+*Tests:* once built, "stream-members: read moves the reader by byteSize, and leaves it on an error", "stream-members: encodedSize is byteSize".
 
 #### L12. Decode errors say where (`decode-errors`; proposed, not built)
 
@@ -184,13 +211,13 @@ export class LayoutBadPadding(public layout: String, public field: String?, publ
 
 Each echoes no input: a layout's and a field's name, and positions, are none of it (164's `core-std-errors`). Messages are 164's defaults (`message-and-cause`): `layout bad boolean (layout: Flags, field: on, offset: 3)`. A nested layout, being the same library's, passes its errors on with `try`. A declaration of the library named like the root or a class is an error, as `generated-members` says for members. Two libraries' `LayoutTruncated`s are unrelated types, to Temper and to host code, as any two libraries' errors are (D8).
 
-*Tests:* once built, "L12: each decode error says where, and a nested layout's passes through", "L12: a declaration named like a generated error"; testkit `layouts`' failure lines, logging each message.
+*Tests:* once built, "decode-errors: each decode error says where, and a nested layout's passes through", "decode-errors: a declaration named like a generated error"; testkit `layouts`' failure lines, logging each message.
 
 #### L13. Constant fields (`constant-fields`; proposed, not built)
 
 `@expect(hex"00 61 73 6d")` on a `Bytes` property, or `@expect(1)` on an integer one, is a constant the encoding always holds: the constructor takes no value for it, `encodeTo` writes it, and `decode` throws `LayoutBadConstant(layout, field, offset)`, a fifth class under `LayoutError`, where the bytes differ. Every format has a magic number or a version, and the Wasm example below checks its own by hand.
 
-*Tests:* once built, "L13: a constant field is written, checked, and not constructed".
+*Tests:* once built, "constant-fields: a constant field is written, checked, and not constructed".
 
 ### What the decorators generate
 
@@ -241,7 +268,7 @@ class Ihdr {
 }
 ```
 
-The rest: a Boolean is `appendU8(if (b) { 1 } else { 0 })`, and a read that throws `LayoutBadBoolean` past 1; padding is `appendU8(0)` (in a loop past one byte), checked padding a read that throws `LayoutBadPadding`; a nested layout calls its class's `encodeTo` and `try` its `decode`, its offsets in `Inner.byteSize` terms; a `@count` list is a `for ... of` when encoding and a `ListBuilder` filled by a counted loop when decoding; `@count(n)` `Bytes` are `append` and `slice`. An `@f32` property stores `x.roundToFloat32()`, an `@f32` list `xs.map { e => e.roundToFloat32() }`.
+The rest: a Boolean is `appendU8(if (b) { 1 } else { 0 })`, and a read that throws `LayoutBadBoolean` past 1; padding is `appendU8(0)` (in a loop past one byte), checked padding a read that throws `LayoutBadPadding`; a nested layout calls its class's `encodeTo` and `try` its `decode`, its offsets in `Inner.byteSize` terms; a `@count` list is a `for ... of` when encoding and a `ListBuilder` filled by a counted loop when decoding; `@count(n)` `Bytes` are `append` and `slice`. An `@f32` property stores `x.roundToFloat32()`, an `@f32` list `xs.map { e => e.roundToFloat32() }`, each after a check that panics if a finite value rounded to an infinity.
 
 Each backend translates this as it translates any class, the panics in its own form (RFC 663's `panic-message`) and the errors as RFC 164 shows any declared error: an exception class on C#, Java, JavaScript, Lua, and Python, `Expected` on C++, and `Result` on Rust. Python's constructor, from the `layouts` golden:
 
@@ -290,9 +317,8 @@ Whether a layout adds the `supports` clause by itself waits on RFC 670, and so d
 
 ### Proposed, not built
 
-- **`decode-errors`:** the branch's decode failures are `throws Bubble`, each through a private helper (`truncated`, `extraBytes`, `badBoolean`, `badPadding`), so the change is the generated root and classes, one `throw` per helper, and two signatures, once RFC 164's branch is on `main`; with it, an offset past the end throwing rather than panicking.
+- **`decode-errors`:** the branch's decode failures are `throws Bubble`, each through a private helper (`truncated`, `extraBytes`, `badBoolean`, `badPadding`), so the change is the generated root and classes, one `throw` per helper, and two signatures, once RFC 164's branch is on `main`.
 - **D6's declarations:** `std/binary` declaring the 16 names as bodiless declarations, which needs a library to be able to export a name that's only a decorator, and the text matching and string constants going.
-- **D9's panic** for a finite `@f32` value that would round to an infinity.
 - **`layout-is-api`, `fast-paths`, `stream-members`, and `constant-fields`.**
 - **Enum fields** with explicit wire values, settled with RFC 50: either it allows explicit values, or a layout maps an `@u8` field through a declared table.
 
