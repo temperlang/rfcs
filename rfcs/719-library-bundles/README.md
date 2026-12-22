@@ -251,7 +251,8 @@ built.  A private library, without GitHub Enterprise Cloud, never has one.
 NAME-VERSION/
   .tempermeta/
     bundle.json        now: the format version, the name, the version, the
-                       source's commit, and each part's digest
+                       source's commit, each part's digest, and where
+                       the extras' root is
     files.txt          now: one line per file, as `sha256sum` writes them
     tools.json         now: the compiler's version, its executable's
                        SHA-256, and the commit it was built from
@@ -260,8 +261,12 @@ NAME-VERSION/
                        published
     dependencies.json  later: Temper libraries and host packages, by digest
     workspace.json     later: the work root's settings, the build's options
+  legalese/            license, notice, and copyright files its extras
+                       give, by their paths from the extras' root; for
+                       readers
   readmes/             READMEs its extras give (`--bundle-extras`), by
-                       their file names; for readers, not built from
+                       their paths from the extras' root; for readers,
+                       not built from
   workroot-snapshot/   the files the build read, by their paths under the
                        work root
   temper.out/BACKEND/  each backend's translation
@@ -277,9 +282,9 @@ NAME-VERSION/
   `files.txt` is those lines, for the whole bundle but itself and
   `bundle.json`, so anyone can see what changed between two bundles.
   The parts are the directories outside `.tempermeta`:
-  `workroot-snapshot`, the source; `readmes`, if any; and each
-  `temper.out/BACKEND`.  Every file outside
-  `.tempermeta` is in exactly one.
+  `workroot-snapshot`, the source; `legalese` and `readmes`, if any;
+  and each `temper.out/BACKEND`.  Every file outside `.tempermeta` is in
+  exactly one.
 - **Names any system can hold.**  A bundle is unpacked on Windows,
   macOS, and Linux, sometimes into a Git checkout, so its names follow
   two sets of rules, in the crate `temper-file-names`, which the compiler,
@@ -292,11 +297,11 @@ NAME-VERSION/
     `.git.`, `.git::$INDEX_ALLOCATION`, `GIT~1`): a `.git` directory
     unpacked into a checkout can plant hooks that Git runs
     ([CVE-2014-9390](https://nvd.nist.gov/vuln/detail/CVE-2014-9390)).
-  - *Portability*, for the snapshot and the READMEs, so a library builds
-    anywhere: what Windows allows (no `< > : " | ? *`, no component
-    ending in a dot or space, no device name like `CON` or `aux.js`,
-    nothing like a short name, `PROGRA~1`), and at most 255 bytes a
-    component.  Translations are exempt: a backend names files as its
+  - *Portability*, for the snapshot, the READMEs, and legalese, so a
+    library builds anywhere: what Windows allows (no `< > : " | ? *`, no
+    component ending in a dot or space, no device name like `CON` or
+    `aux.js`, nothing like a short name, `PROGRA~1`), and at most 255
+    bytes a component.  Translations are exempt: a backend names files as its
     language does, and whether its language serves Windows is its
     author's call.
 
@@ -311,9 +316,9 @@ NAME-VERSION/
   SHA-256 as the repository is, when every file the build read is
   byte for byte as that commit has it.  The snapshot's `dirHash` is of the
   exact bytes compiled, and lets a bundle be checked without Git.
-- **A version is one bundle:** its source, its READMEs, and every
-  backend's translation, built by the library's trusted publisher in one
-  run.  A new compiler, a fixed translation, another backend, or an
+- **A version is one bundle:** its source, its READMEs and legalese,
+  and every backend's translation, built by the library's trusted
+  publisher in one run.  A new compiler, a fixed translation, another backend, or an
   edited README is a new version, a patch if nothing else changed, and
   patch versions are cheap.  The alternative, a source bundle with
   translations published apart, is weighed under
@@ -324,12 +329,35 @@ NAME-VERSION/
   does it match?*  The parts' `dirHash`es: a translation published to npm
   or PyPI is tied back to its bundle by its part's, and a rebuild is
   checked part by part, since a rebuild from the commit reproduces every
-  part but `readmes`.
+  part but `legalese` and `readmes`.
 - **READMEs are for readers.**  They aren't built from and don't
   contribute to production code, so they may come from anywhere, inside
-  the work root or not; they aren't checked against the commit; and where
-  each came from isn't recorded.  They're a part of their own so that
-  changing one changes no other part's digest.
+  the work root or not, and they aren't checked against the commit.
+  They're a part of their own so that changing one changes no other
+  part's digest.
+- **Legalese is for readers too.**  License, notice, and copyright files
+  usually sit at a repository's top, outside every library, and GitHub's
+  terms apply them to the whole repository, so a project gives them once
+  for every bundle.  Like READMEs, they aren't checked against the
+  commit and are a part of their own.  A reader can tell `LICENSE-MIT`
+  from `docs/NOTICE`; what they mean is left to readers, and to a
+  registry's SPDX inference, not declared.
+- **Extras are named from their root.**  The *extras' root* is the
+  deepest directory holding the work root and all of a bundle's READMEs
+  and legalese, and each is named by its path from there: with a work
+  root of `src`, `LICENSE` beside it and `src/bar/README.md` are
+  `legalese/LICENSE` and `readmes/src/bar/README.md`.  `bundle.json`'s
+  `extras.parentsOfWorkRoot` says how many parents of the work root the
+  root is, 1 here and 0 when every extra is inside the work root, so a
+  tool can relate each to the repository: the work root's `..` that many
+  times, then its path.  So nothing in a bundle names a machine's
+  directories, and a bundle is the same from whatever directory it's
+  made.  Extras whose only shared directory with the work root is the
+  file system's root, or on another drive, are an error.  Each bundle
+  has its own root, so one library's READMEs don't rename another's.
+  Adding an extra above the root changes the count and every extra's
+  name, which is honest: tools that care, as a registry choosing what to
+  show, look at the latest version, not across versions.
 - **The compiler makes bundles,** as `temper bundle`; see below.
 - **A compiler is identified by its executable's SHA-256,** in
   `tools.json`.  The commit it was built from is there too, but only
@@ -378,6 +406,9 @@ unchanged.
 
 ```json
 {
+  "extras": {
+    "parentsOfWorkRoot": 1
+  },
   "format": 1,
   "name": "my-lib",
   "parts": {
@@ -398,6 +429,8 @@ unchanged.
 }
 ```
 
+- `extras`, when there are READMEs or legalese, says where their root
+  is ([above](#the-bundle)).
 - `format` is this layout's version.  Readers ignore keys they don't
   know.
 - `version` is the config's, build identifiers and all; the bundle's name
@@ -448,30 +481,35 @@ The file name, `NAME-VERSION.tar.gz`, is that address.
 Bundles are made by the compiler, not by a separate tool:
 
 ```
-temper bundle [--exclude-library NAME]... [--bundle-extras JSON] [-b BACKEND]... [-o DIR] [--prod]
+temper bundle [--library NAME]... [--exclude-library NAME]... [--bundle-extras JSON] [-b BACKEND]... [-o DIR] [--prod]
 ```
 
 - **It takes the work root, as other commands do.**  It builds the work
-  root once and writes a bundle for each library in it, but those
-  `--exclude-library` names, such as examples or tools a project doesn't
-  publish.  No bundle is written if any library to bundle, or one it
-  uses, fails to build.
+  root once and writes a bundle for each library in it.  By default
+  that's every library in the work root; `--library` names which
+  instead, or `--exclude-library` which not, such as examples or tools a
+  project doesn't publish.  No bundle is written if
+  any library to bundle, or one it uses, fails to build, but it goes on
+  past the first, saying what's wrong with each.
 - **Extras are what's bundled but isn't source.**  `--bundle-extras`
-  gives them as JSON keyed by library name; for now, the only extra is
+  gives them as JSON: `legalese`, a list of paths for every bundle, and
+  `libraries`, keyed by library name, whose only extra for now is
   `readmes`, a list of paths:
 
   ```json
   {
-    "foo-core": { "readmes": ["README.en.md", "README.fr.md"] },
-    "foo-featurebar": { "readmes": ["src/bar/README.en.md"] }
+    "legalese": ["LICENSE-APACHE", "LICENSE-MIT", "NOTICE"],
+    "libraries": {
+      "foo-core": { "readmes": ["README.en.md", "README.fr.md"] },
+      "foo-featurebar": { "readmes": ["src/bar/README.en.md"] }
+    }
   }
   ```
 
   Extras may live outside the work root, as a README about a whole
   project does, or be files a scan for sources wouldn't find, so they're
   given, not found.  A key it doesn't know is an error, so a misspelling
-  doesn't quietly leave something out.  The same object can grow to
-  carry licenses and the like; if projects keep it in a file, a
+  doesn't quietly leave something out.  If projects keep it in a file, a
   `--bundle-extras-file` can follow.
 - **It finds what each library uses.**  Only the library and the libraries
   it uses, directly or not, are copied, each as the build read it, so other
@@ -806,8 +844,8 @@ accident; the backends; and the Temper version.
    can drop it, as when its tests run on every push anyway.
 3. **Build job:** a fresh checkout, a compiler downloaded and checked
    against a known digest (never from the Actions cache), and
-   `temper bundle --prod`, excluding the repository's libraries that
-   aren't listed and passing the project's extras, once the test job, if
+   `temper bundle --prod`, choosing the repository's libraries that are
+   listed (`--library`) and passing the project's extras, once the test job, if
    any, passes.  Read-only
    permissions.  It runs
    the compiler, which may evaluate library code at compile time, so it
@@ -869,12 +907,12 @@ accident; the backends; and the Temper version.
 There are two ways to tie a version to its translations:
 
 - **A, one bundle** (chosen): a version is one tarball holding its source,
-  its READMEs, and every backend's translation.  Its SHA-256 is the
+  its READMEs and legalese, and every backend's translation.  Its SHA-256 is the
   version's identity, signed and attested.  `tools.json` is inside, since
   what's known only once the build has run goes with the translations,
   and here they're in the bundle.
-- **B, a source bundle and translations apart:** a version is its source
-  and READMEs, and their digest is its identity.  Each translation is its
+- **B, a source bundle and translations apart:** a version is its source,
+  READMEs, and legalese, and their digest is its identity.  Each translation is its
   own artifact, naming the source by name, version, and digest, with the
   compiler that made it in its own `tools.json`.  A backend can be added,
   or a translation rebuilt with a newer compiler, without a new version.
@@ -982,12 +1020,14 @@ First cut, to unblock publishing and seeding:
    seeds a local database with Vale's own libraries through it.
 3. *Mostly done:* `temper bundle`, with the format in a crate a registry
    can use too (`temper-bundle`): a bundle for each library in the work
-   root, `bundle.json` with each part's digest and the commit,
-   `tools.json`, the check against the commit, with Git optional, extras,
-   and names without build identifiers.  Its digests agree with `bundle.py`'s for the
-   same files, though `bundle.py` predates the current layout.  Still to
-   do: Vale's upload checks calling `temper-file-names` rather than its
-   own.
+   root, or those chosen, `bundle.json` with each part's digest and the
+   commit, `tools.json`, the check against the commit, with Git
+   optional, extras, and names without build identifiers.  Its digests
+   agree with `bundle.py`'s for the same files, though `bundle.py`
+   predates the current layout.  Still to
+   do: Vale reading the current layout (it expects `source/README.md`,
+   not `readmes/`, `legalese/`, and `extras`), and its upload checks
+   calling `temper-file-names` rather than its own.
 4. The `publish-action` workflow, calling `temper bundle`.
 5. `temper bump`, after config settling keeps where each export's value
    is.
@@ -1034,7 +1074,7 @@ source, and not on:
   and no floating-point or integer formatting that differs by CPU.
 - **How the source arrived.**  Bundling the snapshot unpacked from a
   bundle, or a fresh clone of its commit, gives the same parts, all but
-  `readmes`.
+  `legalese` and `readmes`.
 
 The first check is a test in Temper's repository: copy a few libraries
 (test fixtures, std) into two directories, bundle each with different
