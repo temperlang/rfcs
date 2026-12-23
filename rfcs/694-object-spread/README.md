@@ -4,10 +4,11 @@ Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
 
 Last updated: 2026-12-11
 
-Status: Draft
+Status: Implemented
 
-Discussion at https://github.com/temperlang/temper/issues/694 (split out
-of [#686](https://github.com/temperlang/temper/issues/686)).
+Discussion at [#694](https://github.com/temperlang/temper/issues/694)
+
+(split out of [#686](https://github.com/temperlang/temper/issues/686)).
 
 ## Abstract
 
@@ -385,19 +386,40 @@ do {
 
 ## Open issues
 
-- **Several spreads,** or spreads after properties.
-- **Building a different class** from a spread, by naming it
-  (`{ class: Point3, ...p2, z: 6.0 }`) or by target typing
-  (`let p: Point3 = { ...p2, z: 6.0 }`). Both are errors today, so
-  either can come later compatibly, within one boundary: **a different
-  class is built only when one is named or the target is a class.**
-  Classes can't be subclassed, so a spread value fits only its own class
-  or that class's interfaces; for an interface target (`let s: Shape =
-  { ...p2 }`), or none, the spread's own class stays, as today.
-- **Native host data shapes** for `@data`: records, dataclasses, and
-  Python's `dataclasses.replace`.
-- **Lua:** fast construction for trivial constructors, which
-  would help spreads and object literals alike.
-- **A spread changing a type argument** (`{ ...p, second: "s" }` for a
-  `Two<Int>`): checked once the general fix for type parameters bound
-  two ways lands.
+### Several spreads, or spreads after properties.
+
+Implemented one, no spreads after properties.
+
+Could in future allow multiple spreads with last-property wins rule or
+error on overlap not resolved by an explicit property following.
+
+### Building a different class from a spread.
+
+(`{ class: Point3, ...p2, z: 6.0 }`) or by target typing
+(`let p: Point3 = { ...p2, z: 6.0 }`). Both are errors today, so
+either can come later compatibly, within one boundary: **a different
+class is built only when one is named or the target is a class.**
+Classes can't be subclassed, so a spread value fits only its own class
+or that class's interfaces; for an interface target (`let s: Shape =
+{ ...p2 }`), or none, the spread's own class stays, as today.
+
+----
+
+Implemented only building same class, but can relax the error.
+
+Decided on a mental model where a spread contributes properties not contributed elsewhere,
+and the picking of a constructed type is based on the totality of properties.
+
+We could include a syntax for subtracting properties from a spread.
+
+### Native host data shapes for `@data`: records, dataclasses, and Python's `dataclasses.replace`.
+
+Decision: No action taken
+
+### Lua fast construction for trivial constructors, which would help spreads and object literals alike.
+
+Decision: No action taken
+
+### A spread changing a type argument** (`{ ...p, second: "s" }` for a `Two<Int>`
+
+Decision will be checked once the general fix for type parameters bound two ways lands.
