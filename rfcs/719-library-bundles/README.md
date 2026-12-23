@@ -481,7 +481,7 @@ The file name, `NAME-VERSION.tar.gz`, is that address.
 Bundles are made by the compiler, not by a separate tool:
 
 ```
-temper bundle [--library NAME]... [--exclude-library NAME]... [--bundle-extras JSON] [-b BACKEND]... [-o DIR] [--prod]
+temper bundle -o DIR [--library NAME]... [--exclude-library NAME]... [--bundle-extras JSON] [--strict-rev] [-b BACKEND]... [--prod]
 ```
 
 - **It takes the work root, as other commands do.**  It builds the work
@@ -578,8 +578,10 @@ temper bundle [--library NAME]... [--exclude-library NAME]... [--bundle-extras J
   `HEAD` records for that submodule, and so on down, so one commit
   determines the whole snapshot.  Files that differ (edited, untracked,
   converted by a checkout's line-ending or LFS filters) or that no such
-  commit holds are listed in `.tempermeta/source/uncommitted`, with a
-  warning.  `git status` alone isn't enough: it calls a tree clean whose
+  commit holds are listed in `.tempermeta/source/uncommitted`, and not
+  otherwise reported, unless `--strict-rev` is given: then it aborts
+  unless a locally installed `git` shows that no file the build read is
+  untracked or unstaged.  `git status` alone isn't enough: it calls a tree clean whose
   bytes a checkout's filters changed, misses files marked
   `skip-worktree`, and can't speak for dependencies in other repositories.
   The publishing workflow refuses a bundle that lists any file.  Outside
@@ -844,7 +846,7 @@ accident; the backends; and the Temper version.
    can drop it, as when its tests run on every push anyway.
 3. **Build job:** a fresh checkout, a compiler downloaded and checked
    against a known digest (never from the Actions cache), and
-   `temper bundle --prod`, choosing the repository's libraries that are
+   `temper bundle --prod --strict-rev -o DIR`, choosing the repository's libraries that are
    listed (`--library`) and passing the project's extras, once the test job, if
    any, passes.  Read-only
    permissions.  It runs
