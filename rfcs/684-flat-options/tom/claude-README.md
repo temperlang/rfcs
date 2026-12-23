@@ -318,20 +318,10 @@ None exists in core or std today, so no method moves.
 public getOr(key: K, fallback: V): V { this[key] orelse fallback }
 ```
 
-The type checker gives a call of it the join of the receiver's `V` and the fallback's type, as for an `if` with those two branches, so `m.getOr(k, null)` is an `Int?` on a `Map<String, Int>`.
-Kotlin Temper allowed it too, so it's existing behavior, not something this RFC adds.
-It stays flat wherever the join is flat:
-
-| Receiver's `V` | `m.getOr(k, null)` | Rust |
-|---|---|---|
-| `Int` | `Int?` | `Option<i32>` |
-| `Int?` | `Int?` | `Option<i32>` |
-| `U` | `U?` | `Option<U>` |
-| `V` (nullable) | `V` | `Option<N>` |
-| `T` (agnostic) | `T?`: error | would nest |
-
-The last row is a `T?` that inference makes, an error under rule 2 like `if (c) { t } else { null }`.
-So no `getOrNull` is needed: `getOr(k, null)` already says it.
+The fallback must be a `V`, as declared, so `m.getOr(k, null)` is a type error on a `Map<String, Int>` ("null where an Int is wanted") and legal on a `Map<String, Int?>` or where `V` is a nullable formal.
+On an agnostic `T`, a null fallback is the same error, never a `T?`.
+Kotlin Temper instead gave such a call the join of `V` and the fallback's type (an `Int?` here); the case "getOr with a null fallback stays legal on Int? and V receivers" pins this compiler's rule.
+Whether a join would be the better design is open (see *Open Issues*); a separate `getOrNull` isn't proposed either way.
 
 ### Subtype-like relationships
 
@@ -540,6 +530,21 @@ Std stubs and core template code need to follow the new discipline (see *Core an
 - Go over std stubs and core templates, adjusting bounds.
   Most upper bounds for things like Listed/Mapped/PromiseBuilder/Promise/Generator are agnostic.
   Methods that filter nulls, or return null on not-found, would need to become extension functions; none exists in core or std today.
+
+### Implementation notes
+
+Done on the temper repo's `flat-options` branch, against the [distilled specification](claude-distilled-spec.md).
+
+- **Frontend:** `typing/kinds.rs` holds the kinds' checks, and `typing/generic_calls.rs` the bindings: bounds that are formals settle in dependency order (`bound_order`), every bound is unified and checked, and inferred promotion reaches only the top level. A nullable formal is a hidden non-nullable formal used as `N?`, so narrowing, several bounds, and bindings follow from types. A `null` passed for a defaulted parameter is skipped in inference. No method moved to an extension function. `@connected` members' Temper bodies, which backends replace with their own, are exempt from `bounded-values`' `==` rule, as `Mapped.get`'s `key == entry.key`.
+- **Lowering to TmpL:** a null check on a value whose type is a formal's, a `U`'s or a narrowed `V`'s, lowers to its one outcome, `true` or `false`, after the value where reading it may do more than read, and an `if` on such a check lowers to its taken branch alone; so do `?.` and `??` on such values. So no backend has to spell a null check on a value its host can't compare to `null` (C#'s unconstrained `U`). A check on a literal does the same. Other null checks lower to `isNull`, even on a non-nullable type such as `String`, since hosts may pass null there. A backend whose host writes a type as a value type folds checks on it itself, by the shared TmpL pass `null_checks::fold_where`, which also reduces the `if`, `while`, `&&`, and `||` they decide: C++ for `Int`, `Int64`, `Float64`, `Boolean`, `String` (`core::Str`), and string indices; C# for those but `String`, plus `Date` (`DateTime`); Java where the expression itself is a primitive, string indices included, so not a list's item, a generic call's result, or a callback's parameter that its interface boxes, as `Comparator<Integer>`'s, all of them `Integer`s that hosts may pass as null (the predicate sees the node, not just its type); and Rust, whose hosts can't pass null for a non-nullable type at all, for every type (`null_checks::fold_all`, one left-to-right post-order pass that narrows a `let` of a folded value as it goes). The reducer also drops statements after a `while (true)` with no `break`, and turns `a || true` and `a && false` into `a`'s effects and the constant, so Rust's output builds without rustc or clippy warnings. A parameter that such folds leave unread, or that nothing reads, is named with a leading `_` in Rust, so its crate builds without warnings.
+- **Lowering defaulted arguments:** a nullable argument for a defaulted parameter that isn't nullable, as core's `radix`, lowers by the shared TmpL pass `defaults::lower` to a choice between the call without the argument and the call with its non-null value, the receiver and arguments evaluated once, in order; a call that's a statement becomes an `if` statement, as Java and C# write no conditional expression as a statement. A call with *k* such arguments has 2^*k* copies; core has at most three, `splice`'s. Each backend lowers only the connected members its host writes in a way that can't take null there (its `connected::NON_NULL_DEFAULTS`, as Java's `int` radix for `Int.toString`); others, whose host function takes null for "not given" (Python's `None`, Lua's `temper.null`, C#'s nullable list parameters and C++'s `splice`, Rust's `Option`), get the call as it is, with one copy. A user-written function's defaulted parameter always lowers, as does a call of a function value. An argument already known not to be null (a literal, or one upcast or made nullable from a non-null value) needs no choice.
+- **TmpL:** type parameters keep all their bounds, `AnyValue` and other type parameters included. A nullable formal arrives as `<N extends Bar>` used as `N?`. The validator's T5 allows `T?` only on a non-nullable type parameter, so no backend sees a nested option.
+- **Rust:** a nullable formal is `Option<N>`, and bounds that are formals carry their traits through.
+- **C#:** no nullable form fits every type parameter, so the runtime's `Optional<T>` stands in where C#'s own `X?` can't: a top-level `T?` of a type parameter not bounded by a class or interface, and any `X?` inside a type argument, generic or not (`List<Int?>` is `IReadOnlyList<Optional<int>>`). A function type's own parameters and results count as top-level, and so do a `@fun` interface's own `X?`s inside a type argument, while those from its type parameters are `Optional<X>`. Where the two views meet, function values are wrapped layer by layer, and lists never convert. `Optional<T>`'s host API takes [DotNext](https://dotnet.github.io/dotNext/features/core/optional.html)'s names without depending on it. Tom's [comparison](claude-csharp-nested-optionals.md) (option 3) has the reasoning, and the temper repo's `docs/backends/README.md` the details. In C#'s public API, then, a nullable formal's values and a `U?` are `Optional<N>` and `Optional<U>` (as `Optional<V> EitherOr<V>(Optional<V> a, Optional<V> b)`), unless the formal is bounded by a class or interface, where they're C#'s own `N?` and `U?`.
+- **C++:** a nullable is the runtime's `NullableParam<T>`.
+- **JavaScript:** a nullable formal's `V` is JSDoc's `V | null` under `@template V`, so a `null` argument where a call or `new` binds `V` is cast to its type, as `new Cell(/** @type {string | null} */ (null))`, since tsc would bind `V` to `null`; host code does the same.
+- **Python and Lua:** a `TypeVar` or `---@generic` takes one bound, so values are cast to a formal's other bounds where they're used as them.
+- **Not done:** a declared type binding a formal (out of scope), and an editor quick fix that applies an error's fix.
 
 ## Testing and examples
 
@@ -806,6 +811,10 @@ See also [Tom's writeup](./tom/claude-csharp-nested-nullables.md).
 Rust, OCaml, F#, and other FP-style languages tend to use option types instead of nullable reference/pointer types.  Backends for these languages will need to plan for fewer corner cases with these constraints.
 
 ## Open Issues
+
+### `getOr` with a null fallback
+
+Should `m.getOr(k, null)` on a `Map<String, Int>` be an `Int?` (the join, as Kotlin Temper had it) rather than an error? The join is convenient and stays flat except for an agnostic `V`, where it would make a `T?`; the error keeps `getOr`'s declared signature the whole story.
 
 ### `V?` where `V` is nullable
 
