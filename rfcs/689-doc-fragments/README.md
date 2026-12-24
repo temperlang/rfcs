@@ -2,7 +2,7 @@
 
 Author(s): Mike S.
 
-Last updated: 2026-12-12
+Last updated: 2026-12-24
 
 Status: Draft
 
@@ -10,7 +10,10 @@ Discussion at https://github.com/temperlang/temper/issues/689
 
 ## Status
 
-This RFC is partly for discussion by the team.
+Part 1, code-to-docs links, is implemented: [#716](https://github.com/temperlang/temper/pull/716) added the check, and [#721](https://github.com/temperlang/temper/pull/721) added `next-if-change`, counting only code changes, and named waivers.
+`docs/contributing/docs.md` documents the rules as they are.
+
+The rest of this RFC is partly for discussion by the team.
 Several parts could go more than one way, and the point is to hash out what we actually need.
 
 ## Abstract
@@ -189,19 +192,25 @@ fn escape_sequence(&mut self) -> Token { … }
   Its start names one or more sections, each as `path#id`, separated by commas, so whoever reads the code sees which docs describe it before they read it.
   After the first, a section on the same page can be just `#id`: `if-change(docs/language/builtins.md#op-lt, #op-le)`.
   Google's lint names the other files at the end, in `LINT.ThenChange`; here the end only closes the region, as `<!-- docs:end id -->` does in the docs.
+- **Neighboring regions**, like a `match`'s arms or a table of operators, each naming their own sections, share a marker: `// docs: next-if-change(…)` ends one region and starts the next.
+  The last region still needs its `// docs: end`.
 - **Regions are well nested:** whole items, statements, or arms.
   The markers are indented alike, and the brackets between them balance, so a region can't start before a function and end inside one of its `match`es; to cover some of the cases, it starts among them.
   `//` comments serve Rust and Temper alike, so core's and std's sources can name docs pages too.
 - **The check, on a change**, finds the regions that the diff from the change's merge base touches, on either side, so deleting code in a region counts.
+  Only code counts: blank lines, re-indented lines, and whole-line `//` comments, markers included, don't, so moving or retargeting markers needs no review.
+  Whitespace within a line, a comment after code, `/* */` and Temper `/** */` comments, and literate Temper prose do count.
   For each, if the diff doesn't also touch the region of each anchor it names, it fails, saying which section to review:
   "`crates/temper-syntax/src/lex.rs:120–160` changed; review `docs/language/syntax.md#string-escapes`, *Escapes*".
-- **A waiver**, for a change that doesn't affect what the docs say, as most refactorings don't, is a commit trailer in any of the change's commits: `Docs-Unaffected: only renames locals`.
+- **A waiver**, for a change that doesn't affect what the docs say, as most refactorings don't, is a commit trailer in any of the change's commits, naming the sections it waives and the reason: `Docs-Unaffected: docs/language/builtins.md#op-add, #op-sub: renamed a local`.
   It's cheap on purpose: without one, people learn to make token edits to docs, which is worse than no check.
+  But it's specific: a waiver without sections or a reason, or naming a section that doesn't exist, is an error, and there's no waiver for a whole page or change.
+  The checker prints ready-to-fill trailer lines for unreviewed sections.
   The reason stays in history, where a reviewer sees it.
 - **The check, always**, makes sure every annotation names an anchor that exists, so renaming or deleting a section can't leave an annotation dangling, and that every region is closed and well nested.
 - **One way only.** A change to the docs never needs a change to the code.
 - **Small regions.** A region should be about one function, or one table of cases.
-  A region over a threshold, about 150 lines, gets a warning: a large region fires on every change, and gets ignored.
+  A region over 150 lines gets a warning, as does a docs section over 200 lines without an end marker: a large region fires on every change, and gets ignored.
 
 It checks that a section was looked at, not that it's right, so it's only as good as the review it prompts.
 What it adds is that the review happens: nobody has to remember which pages describe the code they changed.
@@ -610,7 +619,7 @@ No Temper programs change.
 
 ## Implementation
 
-Part 1, code-to-docs links:
+Part 1, code-to-docs links, done in #716 and #721:
 
 1. `compat/check_doc_links.py`: an anchor index over `docs/`, a region index over the compiler's and core's and std's sources, the always-on checks for dangling names, unclosed regions, and large regions, and the diff check against a base with the `Docs-Unaffected:` waiver.
 1. CI: the diff check on pull requests, fetching enough history for the merge base, and the always-on checks with the docs build.
@@ -654,6 +663,11 @@ Later parts, and what supports them:
 ## Open Issues
 
 ### Waiver and thresholds
+
+Decided in #721: a `Docs-Unaffected:` trailer that names the sections it waives, with a reason.
+Regions over 150 lines and docs sections over 200 lines without an end marker are warned of.
+
+---
 
 Is `Docs-Unaffected:` the right trailer, or would a pull request label be easier for reviewers to see?
 How large may a region be before it's flagged, on the docs side and the code side?
