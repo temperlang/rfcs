@@ -186,7 +186,7 @@ below follow from this model.
   }
   let eitherOr<V extends AnyValue?>(a: V, b: V): V { if (a != null) { a } else { b } }
   let same<U extends MapKey<U>>(a: U, b: U): Boolean { a == b }
-  // Can't compare U values with == until RFC 670 lets a bound such as MapKey<U> or Equatable<U> give them one; pass a Comparator<U> to compare them
+  // Can't compare U values with == yet; pass a Comparator<U> to compare them
   let show<U extends AnyValue>(u: U): String { "${u}" }
   // Can't show a value of type U in a string, as no bound of U has a toString(); pass a Mapper<U, String> to show it
   let checked<U extends AnyValue>(u: U): Boolean { u != null }  // always true
