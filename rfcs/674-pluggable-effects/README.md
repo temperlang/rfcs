@@ -2,7 +2,7 @@
 
 Author(s): Tom P., Mike S.
 
-Last updated: 2026-11-28
+Last updated: 2026-12-24
 
 Status: Proposed
 
@@ -229,6 +229,133 @@ generic registry that also passes a lambda that performs an unsafe
 non-generic down-cast.  Having both the type and the string available
 in TmpL facilitates this.
 
+## Implementation experience
+
+To try the proposal by doing, we plumbed one externality, a strong
+source of randomness, through tempest end to end, on the
+`random-service` branch. `import(Random)` gives the default
+implementation on the interpreter and on every backend: JS, Python,
+Lua, Java, C#, C++, and Rust. A functional test draws ten `Int64`s and
+checks that none repeat, and that the derived floats are in range. It
+passes on all but Lua, which was left to CI because the dev container
+has no Lua.
+
+### What was built
+
+std gained a `std/random` module:
+
+```ts
+export interface Random {
+  public get nextInt64(): Int64;
+  public get nextFloat64(): Float64 { … }        // [0, 1), from nextInt64
+  public get nextSignedFloat64(): Float64 { … }  // [-1, 1)
+}
+
+class SystemStrongRandom extends Random {   // not exported
+  public get nextInt64(): Int64 { systemStrongRandomInt64() }
+}
+provideService(Random, new SystemStrongRandom());
+
+@connected let systemStrongRandomInt64(): Int64;
+```
+
+The default implementation is ordinary Temper code, so a runtime needs
+only two things: a registry from qname to object, and one connected
+function giving 64 unpredictable bits. That bar is low enough that
+every backend met it in a few dozen lines.
+
+The frontend pieces:
+
+- `import(I)` with a type rather than a string rewrites to a hidden
+  `linkService(I)` builtin. Typing requires `I` to be an interface
+  without type parameters (a new `NotAService` error), types the call as
+  `I`, and notes that it may bubble.
+- `provideService(I, impl)` is a builtin, rather than the proposal's
+  `DiscoveryService.provide`. It has the same restriction on `I`, and
+  `impl` must be an `I`.
+- The interpreter keeps a per-run registry keyed by the interface's
+  declaration.
+
+### What we learned
+
+**TmpL doesn't need to carry the qname.** TmpL already derives every
+declaration's qname (`QNames::derive`), and every backend has them. So
+the new node kinds carry only the interface type:
+`LinkService` (typed `I`, may bubble) and `ProvideService { interface,
+value }`. Each backend spells the key as it likes. This is simpler than
+the "both the type and the string" this proposal suggested, and the
+"fill in the blank after qnames are assigned" step disappears.
+
+**Linking must load the module that declares the interface.** This was
+the only real surprise. A default provider registers in its module's
+init, but code that uses `Random` only as a type doesn't import that
+module on most backends, so the first JS and Python runs failed with
+"no service provides std/random.type Random". The fix is a rule about
+linking: a link counts as a use of the interface's module. Each
+backend honours it in its own way:
+
+| Backend | How a link loads the interface's module |
+|---|---|
+| JS, Python, Lua | The interface object is passed to the runtime's `linkService`, which forces the import and gives a real `instanceof` / `isinstance` check for free. |
+| C++ | A module's lazy init already runs the inits of the modules it imports, and the link counts as an import. |
+| Java | Each module that exports a non-generic interface gets a public, no-op `XGlobal.initStatics()`. Linking passes `XGlobal::initStatics` to `Core.linkService`, which runs it first. Calling a static method initializes the class, so its static initializer provides the default. Without this, linking worked only because the generated `Main` happens to load every imported module. |
+| C#, Rust | Pass under the run harness, which initializes imported modules. Not yet checked: whether a host that uses the library directly, without the harness, has Java's gap. |
+
+The same rule matters to the std build: std is translated only if a
+program uses it, and a link counts as a use.
+
+A provider outside the interface's module (a host's override, or a
+third library's) still has to run before the link it's meant to
+affect. That's the "bind once" property this proposal wants, but it
+puts ordering on whoever provides.
+
+**Typed backends needed no unsafe-cast lambdas.** The proposal
+anticipated passing a lambda that performs a down-cast. Each typed
+backend already had a checked cast to reuse:
+
+| Backend | Link |
+|---|---|
+| Java | `Core.linkService(q, Random.class, …)`, via `Class.cast` |
+| C# | `Core.LinkService<Random>(q)`, via `is T` |
+| C++ | `Services::link<Random>(q)`, via the existing `temper_upcast`, which handles virtual bases |
+| Rust | `link_service::<Random>(q)?`, via `temper_core::cast` on `AnyValue` |
+
+Python's helper is typed `Any`, because mypy won't pass an abstract
+class where `type[T]` is wanted (`type-abstract`).
+
+**Each host has a strong source of randomness.**
+
+| Backend | Source |
+|---|---|
+| JS | `crypto.getRandomValues` |
+| Python | `os.urandom` |
+| Java | `SecureRandom` |
+| C# | `RandomNumberGenerator` |
+| C++ | `std::random_device` |
+| Rust, interpreter | A counter hashed with std's `RandomState`, which is keyed from OS randomness, to avoid a new dependency. Unpredictable, but not a vetted CSPRNG. |
+| Lua | `/dev/urandom`, falling back to `math.random`, which isn't strong. |
+
+The Rust, interpreter, and Lua caveats should be settled before
+`SystemStrongRandom` is promised as suitable for secrets.
+
+**Failure.** Linking an interface that nothing provides bubbles, so
+outside an `orelse` it fails the run. We didn't add the proposed
+warning for likely-impossible imports. That fits the team's lean
+toward errors or nothing over warnings, and the warning depends on
+knowing every provider, which a host can add to.
+
+### Not tried yet
+
+- `runProviding`, scoped overrides for tests, and how they interact
+  with bind-once.
+- A second externality (`Clock`), to check that the pattern
+  generalizes beyond one interface.
+- `forbids Random`, which waits on Temper RFC 659.
+- Whether hosts want to provide implementations from host code before
+  Temper code runs (Java's `ServiceLoader`, for instance). Each
+  runtime's registry has a host-callable `provideService` that could
+  serve.
+
 ## Testing and examples
 
 A functional test that simply tests that a clock can be fetched and used without panicking is fine.
@@ -296,7 +423,9 @@ DiscoveryService.register<Printer>(Printer, FallbackPrinter);
 
 ## Documentation
 
-TODO: Documentation for `import` should mention discovery
+Documentation for `import` mentions discovery: "Importing a service"
+in `docs/language/builtins.md`, with `provideService` documented in
+core's `language.temper.md`.
 
 TODO: Documentation for discoverable interfaces in std with runnable code
 samples that demonstrate how to import them and have an aside pointing to
