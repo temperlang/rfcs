@@ -2,7 +2,7 @@
 
 Author(s): Mike S.
 
-Last updated: 2026-11-16
+Last updated: 2026-12-24
 
 Status: Proposed
 
@@ -58,6 +58,30 @@ There are also a variety of fallback strategies if this proves hard to use:
 This change will probably break existing code that uses `interface`s in ways that would allow a new implementation of the `interface` to refer back to a thing that holds the interface.
 
 For an effectively `@imu` type, often specifying that the interface is `@imu` may allow working around this, but in other cases, extra `forbids` relationships may allow working around problems.
+
+How much breaks, from trials applying the rules by hand (details in
+`tom/claude-reaction.md`):
+
+| Library | Types | Reports | Real cycles |
+|---|---|---|---|
+| Wherewith | 77 | 0 | 0 |
+| Kelpto | 142 | 2 | 1 |
+| A private library of heavily generic code | 96 | 12 | 0 |
+
+- **Kelpto's real cycle:** block nodes kept their children in a
+  `ListBuilder` while each child pointed to its parent, so today's C++
+  and Rust translations leak each parse's block tree.  Keeping children
+  as ids fixes it.
+- **Kelpto's other report** was a write-once `var` reaching an open
+  `@fun interface`, fixed with a `forbids` on the interface.
+- **The generic library** needed 9 `forbids` clauses and a marker
+  interface.  Six of its seven bounds were for builders that are never
+  stored and always end in `toList()`, which *Scope bounded exceptions to
+  the rule* would remove.
+
+Still unmeasured: std and core, with their builders, generators, and
+promises; then Hrefine, whose implementation of Kelpto's open
+`UrlCheck` would be the first open interface crossing libraries.
 
 ## Implementation
 
@@ -240,6 +264,20 @@ expressed a preference for accessible textual content.
 Diagrams should show only the edges that explain the problem.  The graph
 marks edges that only Step V uses (`DropOrderEdge.onlyForForbids`), so a
 diagram of a cycle can leave them out.
+
+### Error messages suggest fixes
+
+Each report should say what to change, in source terms.  Common cases:
+
+- **A closure captures its owner:** pass the owner as an argument
+  instead of capturing it (see *Implicit cycles via closure conversion*).
+- **A builder holds its own type,** as in Kelpto's block tree: keep ids
+  and look them up, instead of holding the objects.
+- **A field reaches an open interface:** make the interface `@imu` or
+  `sealed`, or use a narrower interface with a `forbids` clause (see
+  *Where `forbids` starts to be needed*).
+- **A type formal's bound is missing:** the suggested bound
+  (`ForbidMismatch.suggestedBound` below).
 
 ### Cycle Checking algorithm
 
@@ -1297,14 +1335,40 @@ Two things this example leaves open:
 
 - By the forbids constraint checker as described, the type phrase
   `Box<fn (): Void>` fails on its own: `fn (): Void` is an open interface,
-  so some other implementation of it could point to a `Box`.  See Open
-  Issues.
+  so some other implementation of it could point to a `Box`.  Temper uses
+  `@fun interface`s, which can carry `forbids` clauses, so the fix is a
+  `@fun interface` that forbids `Box`.  See Open Issues.
 - Methods and lambdas that capture `this` need the same treatment.  Storing a
   bound method like `this.onEvent`, or a lambda that uses `this`, in a
   property of `this` is a cycle.  Modeling them as ad-hoc classes with
   `this` as a captured property lets the same checks catch it.
 
 We must also avoid using synthesized terms like `ClosureRecord#123` or `BoundFunction#124` in error messages, and instead store enough information so that those can be replaced with "Capture for f at file.temper.md:123".
+
+#### Which closures add edges
+
+Two narrowings keep closure checks from being noisy.  Both follow from
+modeling closures as ad-hoc classes, but are worth stating.
+
+- **Only stored closures add edges.**  A block passed to `map` and not
+  kept adds no lasting edge.  A bound function is an edge only where
+  it's stored: in a property, in a captured variable, or in a collection.
+- **Only captures that can change after capture matter.**  Cycles need
+  mutation.  A captured `let` that's set before the closure exists is an
+  early property of the closure record, a `<=` edge, and can't point back
+  to the closure.  Only `var`s, and `let`s assigned after the capture, as
+  `box` is above, make `<` edges.  That replaces the type-based rule
+  above, which flags any capture whose type could hold the function.
+
+Making function values on demand, as closure conversion here does, costs
+an allocation each time a local function is used as a value.  Direct
+calls between functions that share a closure record are plain calls.
+
+The risk is real only for reference-counted targets: C++
+(`shared_ptr`), Rust (`Arc`), and later Swift or C.  JS, Java, C#,
+Python (with its cycle collector), and Lua collect cycles.  The check
+still runs for every target, as a language rule, so a library's
+translations don't depend on which backends its author built.
 
 [closure conversion]: https://matt.might.net/articles/closure-conversion/
 
@@ -1440,6 +1504,13 @@ vice versa, they are both via early, non-var properties which allows
 for the temporal order property.  The cycle includes only `<=`
 relationships, so there is no contradiction in the destructs-before
 ordering.
+
+A sealed interface can have an exported subinterface that isn't sealed.
+The rules above already cover it: the sealed interface's node has an
+edge to each direct subtype, including the subinterface, and the
+subinterface's node, being open, gets a possible subtype like any
+non-sealed interface.  So sealing an interface doesn't close it if one
+of its subinterfaces is open.
 
 ### Forbidding interfaces
 
@@ -1668,6 +1739,52 @@ export class PoodlePlex(
 ```
 
 
+### `forbids` use cases
+
+The example above works because every property has a concrete type.  A
+sibling that holds the open interface instead doesn't:
+
+```ts
+export class Neighbourhood(
+  public residents: List<I>,
+) extends I {
+  public toString(): String { "A neighbourhood of ${residents.length}" }
+}
+```
+
+```mermaid
+stateDiagram-v2
+  Neighbourhood --> ListI : .residents #lt;=
+  ListI : List#lt;I#gt;
+  ListI --> I : .0 #lt;=
+  I --> ISub : possible subtype
+  ISub : ISub extends I
+  ISub --> Neighbourhood : .x #lt;
+```
+
+Every real property is early and immutable, but `I` is open and not
+`@imu`, so some other module could implement it with a `var` that points
+to a `Neighbourhood`.  The cycle has a `<` edge, so it's an error,
+reported in source terms:
+
+```
+Neighbourhood can point to itself: .residents holds I values, and another
+module could implement I with a mutable property that points back to a
+Neighbourhood.
+```
+
+Any of these fixes it:
+
+- **`@imu export interface I`**: implementations must be deeply
+  immutable, so the possible subtype's edge back is a `<=` edge, and a
+  cycle of `<=` edges is no contradiction.  `Colour`, `Poodle`,
+  `PoodlePlex` and `Neighbourhood` all qualify.
+- **`export sealed interface I`**: only this module's variants count,
+  and none of them can point back through a `<` edge.
+- **A narrower interface:** `interface Resident extends I forbids
+  Neighbourhood`, with `residents: List<Resident>`, leaves `I` open for
+  other uses.
+
 ## Documentation
 
 ### New reference topic: Temper memory model
@@ -1834,6 +1951,23 @@ See \[`forbids` clauses\]\[snippet/forbids-clause\] for how this graph
 might be made generic.
 
 
+#### Host services as capabilities
+
+A recommended shape for services the host supplies once, like a clock,
+a source of randomness, or a session store: an interface for the
+service, held in properties set by the constructor, with immutable
+records and stores holding copies of data rather than pointers to the
+service's users.
+
+> [!NOTE]
+> TODO(MVS): The trial in `tom/claude-reaction.md` (suggestion 11)
+> reports that this shape passed with no annotations.  By the rules
+> above, a property whose type is an open, non-`@imu` interface gets a
+> possible subtype pointing back by a `<` edge, which is an error, as
+> in *`forbids` use cases*.  Reconcile: either the
+> service interfaces need `@imu`, `sealed`, or `forbids`, or the trial
+> read the rules differently.
+
 ### New reference topic: `forbids` clauses
 
 Inputs with types like `interface I` and `<T>` can have values of many
@@ -1979,6 +2113,12 @@ instructions inserted in TmpL.
 
 ### `forbids` on properties initializers
 
+Decision: Punting for now.  The alternatives below, an interface with
+its own `forbids` clause or a type parameter bound with one, may be
+enough, and don't make `forbids` a general type operator.
+
+----
+
 Should we allow `forbids` on property metadata too, or more generally
 on inputs and outputs?
 
@@ -2041,6 +2181,10 @@ open interfaces, so the plain clause seems enough for now.
 ### Open interfaces as type arguments
 
 Decision: Prefer `@fun interface`s that can carry forbids metadata.
+Temper uses `@fun interface`s, not arrow types, for function types, so
+there's no bare function type to worry about: a function literal
+target-typed to a `@fun interface` has its captures checked against
+that interface's `forbids` clause.
 
 ----
 
@@ -2054,7 +2198,27 @@ Are `forbids` clauses on `@fun interface`s sufficient to address this?
 
 ### Generators, `async` and promises
 
-Decision: This is a good idea but out of scope for this RFC.
+Decision: Coroutines have a lifecycle, managed outside this RFC, so the
+checker treats a coroutine body like any block lambda.
+
+Something external decides that a coroutine won't be scheduled again.
+For a coroutine that backs a generator, that's the loop iterating over
+it.  If the coroutine holds an open file handle to yield lines from, and
+the loop breaks once it finds the line it wants, the handle still has to
+be closed.  So when control leaves the loop, the loop's semantics signal
+the coroutine in a way that runs any resource release code.  This RFC
+optimistically assumes that mechanism, separate from it, releases what a
+coroutine holds onto as hoisted local state.
+
+That leaves the coroutine object itself.  Once the scheduler decides not
+to schedule a coroutine again, it's responsible for releasing it.  There
+is no other way to name a coroutine instance, so a coroutine's captures
+can't point back to the coroutine, and there's no cycle through it to
+check.
+
+What remains is the ordinary block lambda capture problem, covered in
+*Implicit cycles via closure conversion can be a problem*, for a lambda
+whose lifetime is bounded by how it's scheduled.
 
 ----
 
@@ -2078,8 +2242,9 @@ backend authors should include the below:
 
 > If your target runtime does not support
 > scanning GCs, i.e. if you rely on cycle checking, pay careful attention
-> to std/core connected clases's descriptions of what points to them to avoid
-> uncollectable cycles.  Valgrind early, valgrind often!
+> to std/core connected classes' descriptions of what points to them to avoid
+> uncollectable cycles.  Run your host tests under a leak checker, like
+> LeakSanitizer, Valgrind, or your platform's own, early and often.
 
 ----
 
@@ -2088,3 +2253,17 @@ of Temper interfaces like a clock, a source of randomness, or a session
 store.  One option is to treat a `@connected` class as pointing to nothing
 that Temper code can reach, and to document that host implementations must
 keep the `forbids` clauses of the interfaces they implement.
+
+### Inferring `forbids Owner` for function-typed fields
+
+Should a function-typed property reached by a `<` edge get an inferred,
+or default, `forbids` of its owner?  Then errors would land on the
+closure that captures the owner, instead of on every implementation of
+the `@fun interface`.  In the Kelpto trial, that was the only source of
+noise.
+
+### Unexported interfaces as closed
+
+An interface that isn't exported can only be implemented in its own
+module, like a sealed one.  Should the checker treat it as sealed over
+its known implementations, as it does `Listed` and `Mapped`?
