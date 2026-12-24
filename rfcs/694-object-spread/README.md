@@ -2,12 +2,11 @@
 
 Author(s): Tom P., drafted with Claude Code (Claude Opus 5.5)
 
-Last updated: 2026-12-11
+Last updated: 2026-12-24
 
 Status: Implemented
 
 Discussion at [#694](https://github.com/temperlang/temper/issues/694)
-
 (split out of [#686](https://github.com/temperlang/temper/issues/686)).
 
 ## Abstract
@@ -386,14 +385,14 @@ do {
 
 ## Open issues
 
-### Several spreads, or spreads after properties.
+### Several spreads, or spreads after properties
 
-Implemented one, no spreads after properties.
+Implemented: one spread, before any properties.
 
 Could in future allow multiple spreads with last-property wins rule or
 error on overlap not resolved by an explicit property following.
 
-### Building a different class from a spread.
+### Building a different class from a spread
 
 (`{ class: Point3, ...p2, z: 6.0 }`) or by target typing
 (`let p: Point3 = { ...p2, z: 6.0 }`). Both are errors today, so
@@ -412,14 +411,28 @@ and the picking of a constructed type is based on the totality of properties.
 
 We could include a syntax for subtracting properties from a spread.
 
-### Native host data shapes for `@data`: records, dataclasses, and Python's `dataclasses.replace`.
+### Native host data shapes for `@data`: records, dataclasses, and Python's `dataclasses.replace`
 
 Decision: No action taken
 
-### Lua fast construction for trivial constructors, which would help spreads and object literals alike.
+### Lua fast construction for trivial constructors, which would help spreads and object literals alike
 
 Decision: No action taken
 
-### A spread changing a type argument** (`{ ...p, second: "s" }` for a `Two<Int>`
+### A spread changing a type argument (`{ ...p, second: "s" }` for a `Two<Int>`)
 
-Decision will be checked once the general fix for type parameters bound two ways lands.
+Deferred until the general fix for type parameters bound two ways lands.
+
+### Spread ergonomics in translations
+
+Translated code builds a whole new object for a spread: C#, Java, JS,
+Python and Lua construct it from every property, and C++ copies then
+assigns.  Rust uses its own struct update syntax, but only within the
+same module.  For host code, Java and JS have provisional host forms
+(see *Host forms* above); C#, Python, Lua, C++ and Rust outside the
+module don't yet.  Temper's spread goes on the left, the opposite of
+Rust's, which keeps the JS style that Temper leans towards and that
+[#686](https://github.com/temperlang/temper/issues/686) may extend.
+
+Decision: other backends' host forms come with host-facing names
+(RFC 676).
