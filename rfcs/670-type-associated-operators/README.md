@@ -446,9 +446,14 @@ Enum types (RFC 50) would get `Equating` and `Comparing` supporters, by ordinal,
 
 ### Host callers
 
-An exported function's reifying inputs become ordinary parameters on hosts.
-Host code calls accessors to get supporters, e.g. `formatList(ls, List.formatting(Int32.formatting()))` for a list of lists.
+For now, exported functions may not have reifying inputs, since each would become a parameter that host callers must fill in by hand, and whose name is API in some languages.
+Fixing up existing APIs may show that exported functions don't need them; if they do, relaxing the restriction later won't break anything, where adding it later would.
+
+Exported functions may still take supporters as ordinary inputs, which every caller passes explicitly.
+Host code calls accessors to build them, e.g. `formatList(ls, List.formatting(Int32.formatting()))` for a list of lists.
 This is why accessor names should be stable.
+
+Supporter accessors themselves are exempt: a contingent accessor like `List.formatting` must be exported, with its reifying inputs, for resolution to work across libraries, and its inputs are what host code chains.
 
 ## Rationale
 
@@ -456,7 +461,9 @@ Going back to the `[0, 1]` vs `[false, true]` motivating example above, any solu
 
 Temper tried a "boxed" values approach where the int 1 is notionally a value that contains the representation of 1, and a type tag indicating it's an int, not a boolean.  That proved a huge barrier to accepting values from host code, and to connecting functions.  If a target language function needs to call into Temper code, it needs to either box things, or the Temper function it boxes needs to box things.  But inputs that need boxing can nest.  It might be obvious whether an int is boxed, but if that int is deep in a list of lists of structs, it's not.
 
-This compile-time approach is readily translated since it lowers to things we already know how to translate, has no additional runtime cost, and is not a barrier to connections.
+This compile-time approach is readily translated since it lowers to things we already know how to translate, has a small, predictable runtime cost, and is not a barrier to connections.
+A supporter is an extra argument, called through an interface, with no monomorphization.
+An accessor without inputs returns one shared instance, as the synthesized ones do (`CSupport.instance` above).
 
 The compile-time distinction needs a static type to work from.
 A value whose static type is *AnyValue*, or a type parameter with no reifying input in scope, can't be formatted or compared this way; that's a compile-time error, not a fallback to runtime type checks.
@@ -470,6 +477,48 @@ An earlier draft of this proposal declared all support in `supports` clauses on 
 That couldn't express contingent support, since a generic type's statics can't match the interface's method signatures when they need supporters for type arguments, and an extension function like `List.toString` didn't make `List` support `Formatting`, so lists of lists couldn't be formatted.
 It also needed a supporter class for each combination of type parameters' requirements, because a reifying input for `<T supports A<T> & B<T>>` would need an intersection type.
 Accessors with their own type parameters and reifying inputs, and one reifying input per meta interface, avoid both.
+
+### Why not type descriptors made by the runtime
+
+A simpler alternative ([tom/claude-simpler-alternatives.md](tom/claude-simpler-alternatives.md),
+section 2, P1) suggests a backend lowering with no language change: a
+backend whose values can't tell their types apart passes a *type
+descriptor* beside each generic value, from a small closed set the
+runtime makes (`int32`, `boolean`, `list(d)`, one per user class).
+
+That exposes some unstated assumptions, each of which fails:
+
+- **Each host type stands for one Temper type.**  Connected types can
+  collapse distinct Temper types into one host type.  A calendaring
+  library like std/temporal defines `Date`, which formats like
+  `20261224`, and `DateTime`, which formats like `20261224T000000`.  Some
+  backends connect both to one host type, with a zero time component for
+  a `Date`.  Given a midnight `DateTime` and a `Date`, only the static
+  type says which form to produce.
+- **The runtime knows how every type does each operation.**  How a
+  `Date` formats is std/temporal's decision, made in library code, so a
+  descriptor for `Date` has to call into that library.
+- **The set of operations is fixed:** formatting, equating, and
+  comparing.  It isn't.  Actors (RFC 665) need a `ByteEncoding` for
+  state and messages that cross into an isolated runtime, and `@json`
+  types already need JSON adapters.
+- **Values from hosts carry their types reliably.**  Recent Perl 5
+  versions have `builtin::is_bool`, to help with JSON serialization, but
+  it's still idiomatic Perl to write `1` for true.  Booleans, or lists of
+  them, passed in from host code needn't pass the check, and no runtime
+  check can recover what the caller meant.  Only something passed with
+  the value, saying what type it has, can.
+
+A descriptor that carries library-defined behavior, for an open set of
+operations, and that host callers pass to say what their values are, is
+a supporter.  So both problems, built-in operations on hosts without
+self-describing values and contingent support, need the same mechanism,
+and this proposal uses supporters for both.
+
+Temper already works this way in one place: a `@json` type's adapter
+getter takes a `JsonAdapter` for each type parameter, passed explicitly.
+What remains open is whether the compiler fills supporters in, or
+callers pass them explicitly at first; see *Open Issues*.
 
 ## Compatibility
 
@@ -495,20 +544,27 @@ This requires changes to a number of parts of the compiler:
 1. Get rid of redundant super types like interface Equatable.
 1. Publish a change note about breaking changes and fixup existing libraries.
 
+The steps can be staged.
+A first step could bless only the operations behind `==`, `<`, and string interpolation, without user-defined meta interfaces.
+Leaving out filling in reifying inputs, so callers pass supporters explicitly as JSON adapters are passed today, is also a viable first step; see *Open Issues*.
+
 ## Supported interfaces in core/std
 
 Java supports `.toString()`, `.hashCode()`, `.equals(other)` in `java.lang.Object` and `.compareTo(other)` in `java.util.Comparable`.
 
 Starting with meta interfaces corresponding to those in std/core should let us cover the most common bases.
 
+Names of other meta interfaces in this proposal, like `ByteUnpacking`, are illustrative, not authoritative.
+How binary encoding is named is up to the RFCs that design it: 663 (blobs), 664 (structs), and 665 (actors).
+
 Below we follow the style convention that a gerund names an interface meant for *supports* clauses; "supports Formatting" seems natural English.
 
-| Temper interface name using gerund | Java method         | Alternative Name (TODO: pick one) |
-|------------------------------------|---------------------|-----------------------------------|
-| *Formatting*                       | `.toString()`       |                                   |
-| *Hashing*                          | `.hashCode()`       |                                   |
-| *Equating*                         | `.equals()`         | *Equivalence*                     |
-| *Comparing*                        | `.compareTo(other)` | *Comparison*                      |
+| Temper interface name | Java method         |
+|-----------------------|---------------------|
+| *Formatting*          | `.toString()`       |
+| *Hashing*             | `.hashCode()`       |
+| *Equating*            | `.equals()`         |
+| *Comparing*           | `.compareTo(other)` |
 
 ----
 
@@ -540,6 +596,9 @@ identifying where a value resides within a hash table.
 When a type supports both `Hashing` and `Equating` then two values
 that equate to one another must have the same hash code.
 
+Hash codes must be reproducible: while a value is used as a key, hashing
+it again must give the same hash code.
+
     export interface Hashing<T> {
       hashCodeOf(x: T): HashCode; // See open issues, HashCode
     }
@@ -555,7 +614,9 @@ an IEEE-754 floating point number like a *Float64* which sometimes are
 used with pseudo-equality predicates that treat *NaN* (not a number)
 as not identical and differently signed zeroes (+0 vs -0) as
 equivalent for numerical methods reasons.
-Equivalence checks should not have side-effects.
+Equivalence checks should not have side-effects, and must be
+reproducible: while values are used as keys, whether they equate must
+not change.
 
     export interface Equating<T> {
       equal(a: T, b: T): Boolean;
@@ -585,6 +646,74 @@ It should not have side-effects.
       equal(a: T, b: T): Boolean { compare(a, b) == 0 }
     }
 
+
+## User types as map keys
+
+**Goal:** identify what would stop user types from working consistently
+as map keys on every backend, so that this proposal doesn't rule it out.
+The std and core changes that would allow such keys are deferred.  This
+proposal can be considered implemented without them, but if its design
+can't support user-type keys, that's a problem with the design.
+
+Today `MapKey` is sealed: only `Int32` and `String` are keys.  A key type
+needs equality and hashing that agree with each other on every backend,
+and that host maps actually use.
+
+### Gaps in this proposal
+
+1. **Supporters don't reach host maps.**  `class C supports Equating<C>`
+   gives `C` statics and a generated supporter class, which generic
+   Temper code uses.  But Temper maps translate to host maps, and host
+   maps call host methods: `equals` and `hashCode` in Java, `Equals` and
+   `GetHashCode` in C#, `__eq__` and `__hash__` in Python, `PartialEq`,
+   `Eq` and `Hash` in Rust.  Without those, a host map keyed by `C`
+   compares by identity, or in Rust doesn't compile.  *Effect on
+   Backends* now has backends generate those methods for classes whose
+   support stands alone.  Contingent keys, like `Box<C>`, still don't
+   get them; see below.
+2. **`HashCode` is undecided** (see *Open Issues*).  Temper maps iterate
+   in insertion order, so hash values are never observable in Temper.
+   That lets `HashCode` be opaque, with a width each backend chooses:
+   `int` in Java, `u64` in Rust, `size_t` in C++.
+3. **Reproducible hashes, not immutable keys.**  A key whose hash code
+   or equality changes while it's in a map strands its entry.  What maps
+   need is reproducibility: the same key gives the same hash code and
+   equates to the same keys for as long as it's in the map.  The
+   *Hashing* and *Equating* contracts above say so.
+
+   Key immutability is neither necessary nor sufficient for that.  An
+   `@imu` key could still have a hash code drawn from a PRNG.  But most
+   violations in practice come from mutating a key after inserting it,
+   not from doing something silly on purpose.  Java's experience is that
+   developers who debug that once learn not to do it again, so the lack
+   of compiler support doesn't lead to many bugs in practice.
+
+   So nothing here needs to change.  Temper already has `@imu`, and the
+   toolchain could later bound map key types as `<@imu K>`, alongside
+   the supporters they need, as a separate decision from *Hashing*.
+
+### Deferred changes outside this proposal
+
+- **Opening `MapKey`** in core to types that support `Equating` and
+  `Hashing` of themselves.
+- **JS and Lua runtimes.**  Their maps compare objects by identity, with
+  no hook for custom equality.  Their runtimes would need either an
+  injective encoding of keys, as strings, or buckets keyed by `Hashing`.
+- **The C++ runtime** uses `std::map`, which orders keys, so it would
+  need `Comparing` from keys where other backends need only `Equating`
+  and `Hashing`.  To ask the same of keys everywhere, it would move to a
+  hash map with hash and equality functors.
+- **Contingent keys** like `List<C>`, or a user's `Box<C>`: contingent
+  support covers the Temper side, but not host maps.  A user's generic
+  class gets no host equality methods, since they couldn't receive the
+  supporter for `C`, and host lists aren't all usable as keys: Python
+  lists aren't hashable, and JS arrays compare by identity.
+- **Maps with custom equality,** like case-insensitive string keys.  A
+  map taking supporters in its constructor, as a sorted set takes its
+  `Comparing<T>`, fits natively only in C# (`IEqualityComparer`) and C++
+  (functors).  Java, Python and Rust would need wrapper keys, and then a
+  Temper `Map<K, V>` is no longer a host `Map<K, V>`.  Normalizing the
+  key, as storing the lower-cased string, usually serves instead.
 
 ## Testing and examples
 
@@ -1032,6 +1161,41 @@ Now `"${new Pair(1, "one")}"` is `"(1, one)"`, and `"${new Pair(1, new NoSupport
 This proposal has low backend requirements since it lowers to just classes and interfaces that we already have translation paths for.
 Some existing connection code, especially Listed and Mapped support, might break and need spot fixing.
 
+Backends should connect supported operations to their host's idioms by
+generating extra methods, so host code that uses those idioms just works.
+There's a precedent: for a `@json` type whose JSON adapter stands alone,
+needing no adapter for a type parameter, the JS backend generates a
+`toJSON` method, so `JSON.stringify(x)` works on it.
+
+The same condition applies here.  A class whose support stands alone,
+like `class C supports Equating<C>`, gets host methods delegating to its
+statics.  Contingent support, like a `Box<T>` that can be formatted only
+when its `T` can, doesn't: a host method has no way to receive the
+supporter for `T`.
+
+| Backend | Formatting | Equating and Hashing | Comparing |
+|---|---|---|---|
+| Java | `toString` | `equals`, `hashCode` | `implements Comparable<C>`, `compareTo` |
+| C# | `ToString` | `Equals`, `GetHashCode`, `IEquatable<C>` | `IComparable<C>`, `CompareTo` |
+| Python | `__str__` | `__eq__`, `__hash__` | `__lt__` and the other rich comparisons |
+| Rust | `Display` | `PartialEq`, `Eq`, `Hash` | `PartialOrd`, `Ord` |
+| C++ | `operator<<` | `operator==`, a `std::hash` specialization | `operator<=>` or `operator<` |
+| JS | `toString` | none: no host hook | none |
+| Lua | `__tostring` | `__eq` (table keys ignore it) | `__lt`, `__le` |
+
+Equality and hashing matter most, since host maps and sets use them:
+without them, a host map keyed by `C` compares by identity, or in Rust
+doesn't compile.  See *User types as map keys*.
+
+Supporters lower to an interface object passed along, but Rust readers
+expect trait bounds like `T: Display`, and C++ readers templates.  Rust
+and C++ could later lower supporters to their native traits or
+templates.  The difficulty is that a caller can always pass a custom
+supporter to a function it can call, so a trait bound alone isn't
+enough.  But Rust optimizes well when an input only ever receives one
+known value, so a monomorphizing lowering may allow delegation and still
+optimize well when a program never passes a custom supporter.
+
 ## Open Issues
 
 ### Meta keyword or no meta keyword
@@ -1052,7 +1216,12 @@ It would allow, e.g., a compact formatting for `List<Byte>`, but it makes which 
 
 ### Accessors on super-types and variance
 
-Decided for now: accessors are only found on the supported type and on the interface.
+Decided: accessors are only found on the supported type and on the interface.
+Temper dropped variance annotations
+([#697](https://github.com/temperlang/temper/pull/697)), so type parameters
+are invariant, and a sub-type needs its own accessor.
+
+---
 
 With declaration-site variance, `Formatting<in T>`, an accessor returning `Formatting<C>` would satisfy a need for `Formatting<D>` when `D extends C`, and resolution could look in super-types.
 Without it, a sub-type needs its own accessor.
@@ -1113,9 +1282,30 @@ Maybe define an integral *HashCode* type whose exact size is not defined but whi
 
 ### Should interface naming conventions allow "nominalizations" as an alternative to gerunds?
 
+Decision: No.  Gerunds only.  A simple style rule followed consistently
+helps readers form a clearer mental model than a more complex rule that
+makes some code read as slightly more idiomatic English.
+
+---
+
 Some nominalizations like *Equivalence* / *Comparison* might be more natural than equivalent gerunds: equating, comparing
 when following "supports."
 
 `Int32 supports Comparison<Int32>` vs `Int32 supports Comparing<Int32>`.
 
 `Int32 supports Equivalence<Int32>` vs `Int32 supports Equating<Int32>`.
+
+### Filling in supporters automatically, or explicitly at first
+
+The simpler alternative's P2 suggests keeping meta interfaces and
+contingent accessors but passing supporters explicitly, as JSON adapters
+are passed today, and deferring the compiler filling them in.
+
+- **For:** no `supports` clauses on inputs, `@supporter` checks, orphan
+  or overlap rules, or library metadata index.  Temper callers write what
+  host callers write.  Filling in can be added later without breaking
+  anything, since explicitly passed supporters stay valid and host
+  signatures don't change.
+- **Against:** `"${x}"`, `==`, and `<` on a type parameter don't work in
+  generic code; its author calls `fmt.formatTo(x, sb)` or
+  `cmp.compare(a, b)`, and every caller builds the supporter chain.

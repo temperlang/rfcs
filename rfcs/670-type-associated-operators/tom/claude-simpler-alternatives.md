@@ -76,6 +76,13 @@ answer on its own.
 
 ### P1: built-in operations on hosts without self-describing values
 
+> [!NOTE]
+> MVS: This exposes some unstated assumptions: that each host type
+> stands for one Temper type, that the runtime knows how every type does
+> each operation, that the set of operations is fixed, and that host
+> values carry their types reliably.  See the README's *Why not type
+> descriptors made by the runtime*.
+
 Generic code that formats, compares, or equates a `T` must know whether
 `1` is an `Int32` or `true`, on hosts where both look alike.
 
