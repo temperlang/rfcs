@@ -39,8 +39,9 @@ and std's `JsonAdapter` is a two-method stand-in with the same shape.
 - **A better `Optional<T>` for hosts:** a typeless `Optional.None`,
   `OrNull()` for both kinds of type, `TryGet`, `Or`, and cheap views
   that convert whole lists and dictionaries both ways. The implicit
-  conversion from `T` goes, which turns the lambda `default` trap into a
-  compile error ([host API](#a-better-optionalt-for-hosts)).
+  conversion from `T` stays, so hosts pass plain values and nulls, and
+  the lambda `default` trap is documented
+  ([host API](#a-better-optionalt-for-hosts)).
 - **Not chosen: option 5,** a companion type parameter `UOrNull`. It's
   also total, and keeps `List<int?>` idiomatic, but it adds type
   parameters, a runtime check, and a rule for classes. We'd revisit it
@@ -655,7 +656,7 @@ companion. Option 3 needs neither the class rule nor the exception.
 
 Under option 3, hosts meet `Optional<T>` wherever a Temper API nests a
 nullable, so `TemperLang.Core`'s `Optional<T>` should be pleasant to
-use. Today's (in `runtime/temper-core/Optional.cs`): a struct with a
+use. Before this RFC (in `runtime/temper-core/Optional.cs`): a struct with a
 public `HasValue` field, `Value` (throws `NullReferenceException`), an
 implicit conversion from `T?`, an explicit one to `T`; and a static
 `Optional` with `Of` (value and reference overloads), `None<T>()`,
@@ -664,19 +665,22 @@ types). Generated code uses only `Optional<X>.None`, `Optional.Of<X>`,
 `Optional.ToNullable<X>`, `Optional.OrNull<X>`, `HasValue`, `Value`,
 and the implicit conversion.
 
-**Proposed** (written and checked as a drop-in `Optional.cs`):
+**Shipped** (on the `flat-options` branch):
 
 ```csharp
-public readonly struct Optional<T> : IEquatable<Optional<T>>, IStructuralEquatable
+public readonly struct Optional<T> : IEquatable<Optional<T>>
 {
     public static Optional<T> None { get; }      // as default
     public bool HasValue { get; }                // a property now
     public T Value { get; }                      // InvalidOperationException for none
     public bool TryGet([MaybeNullWhen(false)] out T value);
     public T Or(T defaultValue);
+    public Optional<TResult> Convert<TResult>(Func<T, TResult> converter);  // null result: none
+    public object? ToObject();                   // null for none
     public static implicit operator Optional<T>(OptionalNone none);
+    public static implicit operator Optional<T>(T? value);  // null: none
     public static explicit operator T(in Optional<T> optional);
-    // Equals, GetHashCode, and ToString as today.
+    // Equals only to an equal Optional<T>; ToString "" for none.
 }
 public readonly struct OptionalNone { }
 
@@ -688,6 +692,8 @@ public static class Optional
     public static Optional<T> Of<T>(T? value) where T : class;
     public static T? OrNull<T>(this in Optional<T> optional) where T : class?;
     public static T? ToNullable<T>(in Optional<T> optional) where T : struct;  // kept
+    public static Optional<TSuper> Up<T, TSuper>(in Optional<T> optional) where T : TSuper;
+    public static TTo Wrap<TFrom, TTo>(TFrom f, Func<TFrom, TTo> wrap);  // function values
     // Views, following later changes to the source:
     public static IReadOnlyList<Optional<T>> AsOptionals<T>(this IReadOnlyList<T?> list);  // struct, class
     public static ListView<T?, Optional<T>> AsOptionals<T>(this List<T?> list);            // struct, class
@@ -706,16 +712,13 @@ public sealed class ListView<TSource, TResult> : IList<TResult>, IReadOnlyList<T
   Optional.Some(i) : Optional.None` types as `Optional<int>`. It
   replaces `Optional.None<T>()`, which nothing generated uses (C# can't
   have both a property and a method named `None`; CS0102).
-- **Dropping the implicit conversion from `T`** removes the lambda
-  trap. With it, `Func<int, Optional<int>> f = i => i > 0 ? i :
-  default;` compiles and `f(0)` is `Some(0)` (checked); without it,
-  that's CS0029 and CS1662, and the host writes `Optional.None`. It
-  also makes `Optional<int> o = 5` (CS0029) and `Optional<string> s =
-  null` (CS0037) errors, steering hosts to `Some` and `None`. Generated
-  code uses the conversion at seven places in the outputs counted
-  above, all a generic `U` becoming a `U?` (as `return t;` in a
-  `T?` function); with each written `Optional.Some(x)`, std, all six
-  libraries, and six testkit programs compile against the new file.
+- **The implicit conversion from `T?` stays,** so hosts write
+  `Optional<int> o = 5` and `Optional<string> s = null` (none), as
+  DotNext's conversion allows. Its cost is the lambda trap:
+  `Func<int, Optional<int>> f = i => i > 0 ? i : default;` compiles and
+  `f(0)` is `Some(0)`, as `int? x = b ? i : default` gives 0 in plain
+  C#. The XML docs and the backends README warn of it and point to
+  `Optional.None`.
 - **`OrNull()` for both kinds.** C# can't overload by constraint in one
   class (CS0111), but it drops candidates whose constraints fail across
   classes, so `OrNull` for value types lives in `OptionalExtensions`, and
@@ -748,10 +751,20 @@ public sealed class ListView<TSource, TResult> : IList<TResult>, IReadOnlyList<T
   MapKey<K>`, which is never nullable. A `MapBuilder<String, Int?>` view
   is left out until something needs it; so are sequences, which LINQ
   covers (`seq.Select(x => Optional.Of(x))`, lazy and copy-free).
-- **Left out:** `Convert`/`Map`, `ValueOrDefault` (a `0` for none is the
-  trap again), operators, and nullable keys.
+- **For generated code:** `Convert` (a nullable function value read
+  once and converted, a null result as none), `Wrap` (a function value
+  between generic and concrete types, at most one wrapper deep, the
+  original remembered in a `ConditionalWeakTable`), `Up` (a `W?` as a
+  `U?` for `W extends U`), and `ToObject` (a generic `T?` as an
+  `AnyValue?`, null for none, where boxing the optional would never
+  give null).
+- **Equality** is `IEquatable<Optional<T>>` and `Equals(object)` for
+  another `Optional<T>` only, so it's symmetric: never equal to a plain
+  `T` or to null. No `IStructuralEquatable`.
+- **Left out:** `Map`, `ValueOrDefault` (a `0` for none is the trap
+  again), operators, and nullable keys.
 
-Checked: the file builds for `net48` and `net6.0` with no warnings, and
+Checked, for the draft that preceded it: the file builds for `net48` and `net6.0` with no warnings, and
 inside `TemperLang.Core` for `net6.0`; a host exercising every member
 (29 checks) passes under .NET 10 (JIT, and a NativeAOT publish with no
 warnings) and .NET 6 (built by SDK 6, C# 10; the allocation check sees
@@ -761,8 +774,8 @@ runs against it.
 ## DotNext
 
 [DotNext](https://www.nuget.org/packages/DotNext) (.NET Foundation, MIT)
-has its own `DotNext.Optional<T>`, and today's `Optional.cs` says it's
-"meant to be API compatible" with it and may be retired in its favor.
+has its own `DotNext.Optional<T>`, and the old `Optional.cs` said it was
+"meant to be API compatible" with it and might be retired in its favor.
 From the 6.17.2 package (2026-12-16; its nuspec, XML docs, and the
 NuGet registration API):
 
@@ -798,18 +811,21 @@ NuGet registration API):
   who know DotNext feel at home. The proposal does this (`None`,
   `HasValue`, `Value`, `TryGet`, `Or`, `Some`, `OrNull`, the explicit
   conversion, `InvalidOperationException`), and differs where meaning
-  does: no implicit conversion from `T` (the trap), a typeless
-  `Optional.None` property rather than `None<T>()`, and `OrNull` for
-  both kinds. A host importing both namespaces must alias one
+  does: a null is none, a typeless `Optional.None` property rather
+  than `None<T>()`, `Some(null)` throws, `Of` for both kinds rather
+  than `ToOptional`, equality never to a plain `T`, and `OrNull` for
+  both kinds. Not aiming at DotNext compliance; the backends README
+  lists the differences. A host importing both namespaces must alias one
   `Optional` (CS0104).
 - **A separate opt-in package of conversions:** it'd have to target
   net10.0 and follow DotNext's majors, for a one-line conversion hosts
   can write themselves (`o.TryGet(out var v) ? DotNext.Optional.Some(v)
   : DotNext.Optional.None<T>()`).
 
-**Recommended:** match names, don't depend, no bridge package. Replace
-the "retired in favour of DotNext" comment with "names follow DotNext's
-where they mean the same". Revisit a bridge package only if hosts ask.
+**Chosen:** match names, don't depend, no bridge package, and no aim at
+full compliance. The "retired in favour of DotNext" comment is now
+"names follow DotNext's where they mean the same". Revisit a bridge
+package only if hosts ask.
 
 ## Errkinds (RFC 164) has the same shape
 
