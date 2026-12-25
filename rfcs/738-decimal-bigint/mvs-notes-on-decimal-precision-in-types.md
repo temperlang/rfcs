@@ -8,6 +8,8 @@ Temper syntax here is hypothetical.
 It's a response to open question 9 in [tom/claude-thoughts.md](tom/claude-thoughts.md):
 *is there a concrete case where type-level arithmetic catches a real
 bug that a named target spec doesn't?*
+[decimal-rounding-examples.md](decimal-rounding-examples.md) tests the
+idea against rounding rules from regulations, COBOL, and SQL Server.
 
 ## The example
 
@@ -291,6 +293,356 @@ out:
   They don't catch exact general-`Decimal` arithmetic that never gets
   rounded.
 
+## A tentative design (2026-12-25)
+
+Mike's sketch, with notes on how it fits the rest. All syntax is
+hypothetical.
+
+### Literals: `dec"…"`
+
+`dec"19.99"` is a decimal, and the digits written right of the point
+are its scale. `dec"19.99"` is `Decimal<N2>`, and `dec"1.0000"` is
+`Decimal<N4>`. That answers open question 3 below, yes. Exponents
+(`dec"1E-3"`) are open question 2.
+
+It must be a tagged string, not a bare prefix: `dec19.99` lexes as the
+identifier `dec19`, then `.99`. And not a suffix: `d` already means
+Float64.
+
+### Operators
+
+`+`, `-`, and `*` are exact. Their result scales follow the IEEE 754
+table above: `Max<A, B>` for `+` and `-`, `Plus<A, B>` for `*`.
+Division is never exact in general, so it always needs a target scale
+and a mode.
+
+Fused multiply-add, `fma(a, b, c): Decimal<Max<Plus<A, B>, C>>`.
+Because `*` and `+` are exact, *every* expression tree without
+division is already "fused": it is computed exactly and rounded once,
+where it narrows. An explicit `fma` matters only for fixed-precision
+types (`Fixed18`), where intermediates can overflow. It's cheap to
+offer and documents intent.
+
+### Rounding functions
+
+One function covers both scales and increments:
+
+```temper inert
+x.roundTo(dec"0.01", halfEven)   // Decimal<N2>
+x.roundTo(dec"0.05", halfEven)   // Decimal<N2>, Canadian cash
+x.roundTo(dec"0.005", halfEven)  // Decimal<N3>, UK VAT's 0.5p
+```
+
+The signature is `roundTo<T>(increment: Decimal<T>, mode): Decimal<T>`
+for an `x` of any scale. A multiple of an increment with scale `T` has
+scale at most `T`, so this is sound under the "at most" reading (open
+question 1). If `x`'s scale is already at most `T` and the increment
+is a power of ten, nothing is lost. The literal carries both the type
+and the value, so it needs no explicit type argument, and nothing
+moves from a type to a value.
+
+Significant figures (euro rates, `toSignificant(6, mode)`) don't fix a
+scale, so they return plain `Decimal`, the top type.
+
+### Rounding modes
+
+Tom's table in [tom/claude-thoughts.md](tom/claude-thoughts.md)
+already lists all eleven: the five IEEE 754 rounding attributes, GDA's
+other three, ECMA-402's `halfCeiling` and `halfFloor`, and
+`unnecessary`.
+
+| Mode | IEEE 754 attribute | GDA |
+|---|---|---|
+| `halfEven` | roundTiesToEven | round-half-even (required) |
+| `halfAwayFromZero` | roundTiesToAway | round-half-up (required) |
+| `ceiling` | roundTowardPositive | round-ceiling (required) |
+| `floor` | roundTowardNegative | round-floor (required) |
+| `towardZero` | roundTowardZero | round-down (required) |
+| `awayFromZero` | | round-up (optional) |
+| `halfTowardZero` | | round-half-down (optional) |
+| `zeroFiveUp` | | round-05up (optional) |
+| `halfCeiling`, `halfFloor` | | (ECMA-402 only) |
+| `unnecessary` | | (Java; COBOL 2014's `PROHIBITED`) |
+
+The IEEE 754 rows are from memory. The GDA rows are from GDA's own
+list.
+
+Two modes look at the last digit *kept*, not the discarded ones:
+
+- `halfEven` breaks a tie toward an even last digit.
+- `zeroFiveUp` rounds away from zero only when the last kept digit
+  would be 0 or 5. Its use is double rounding: it keeps a later
+  rounding to fewer digits correct.
+
+`unnecessary` throws when anything nonzero would be discarded. That
+gives checked exact division and COBOL's `PROHIBITED`.
+
+### A lexical rounding mode
+
+```temper inert
+Decimal.withRounding(halfAwayFromZero) {
+  balance = balance * growth;  // Decimal<N6> into Decimal<N2>: rounds
+}
+balance = balance * growth;    // error: narrowing needs a mode
+```
+
+This relaxes Tom's "every call names a mode" without bringing back
+what he objects to. Tom's examples of failures (Python's
+`localcontext`, shopspring's package global) are *dynamic*: a callee
+inherits a mode it can't see. Here the mode applies only to code
+written inside the braces. Functions called from inside don't inherit
+it, and neither do lambdas defined elsewhere.
+
+What it would mean:
+
+- **What rounds.** Only narrowings round: assigning or passing a
+  `Decimal<A>` where a `Decimal<N>` with `N < A` is expected, and
+  division. Exact operators never round. So the block names a mode for
+  conversions the types already make visible. Outside a block, the
+  same narrowing is an error, so the compound-interest bug is still
+  caught.
+- **Division's target** comes from the expected type
+  (`let monthly: Decimal<N2> = annual / dec"12"`). Without one, it's
+  still an error.
+- **How.** A block lambda passed to a function is dynamic, not
+  lexical. So `withRounding` has to be a compile-time form, a macro
+  that rewrites each narrowing in its body into an explicit
+  `roundTo(…, mode)`. Nothing is left at run time and the backends
+  don't change.
+- **Nesting.** The innermost block wins.
+
+Risks:
+
+- One block can cover a rule with two modes, such as UK VAT's per-line
+  and invoice-total rounding.
+- One block can hide a required order of operations (round per line,
+  then sum). The types still show every narrowing, but the code no
+  longer names each one.
+
+Explicit `roundTo` stays available for those cases.
+
+## Related work
+
+Found on 2026-12-25 with about ten web searches, not a literature
+database. No work found combines type-level scale arithmetic with
+rounding rules taken from regulations.
+
+Ordered by usefulness to this proposal, judged on two things:
+
+- **Examples:** successful uses of decimal arithmetic, or failures we
+  can learn from.
+- **Static checks:** checks a compiler could run to catch decimal
+  mistakes early.
+
+"Read" says how much of each source was actually seen.
+
+| # | Work | Examples | Static checks | Read |
+|---|---|---|---|---|
+| 1 | Ada 95 decimal fixed point | Good | Strong | Rationale summary |
+| 2 | **Kennedy, units of measure (exemplar)** | Good, not decimal | Strongest | Abstracts, slides |
+| 3 | Catala | Good | Some | Paper text |
+| 4 | Cowlishaw, ARITH 2003, and FAQ | Strong | None | FAQ part 1 |
+| 5 | COBOL migration papers | Failures | None | Snippets |
+| 6 | Boldo et al., Flocq | A decimal trap | Proofs | Abstracts |
+| 7 | Darulova and Kuncak | None financial | Precision analysis | Abstract |
+| 8 | Mlang | Real tax code | Little | Abstract |
+| 9 | ISO 18037 in GCC | Rounding bugs | None | Title |
+| 10 | P2159R1, Big Decimal | Little | None | Snippet |
+| 11 | Lawsky | None | None | Snippet |
+
+1. **Ada 95 Rationale, Annex F (Information Systems)**
+   ([Rationale](https://www.ocsystems.com/w/index.php/Guide:9x_rationale/rat95-p3-f),
+   [RM Annex F](https://ada-lang.io/docs/arm/AA-F)).
+   - **What it is.** Decimal fixed-point types (`delta 0.01 digits
+     14`) were added to match COBOL's numeric model for financial
+     systems.
+   - **Examples.** The Rationale rejects floating point for money, and
+     Ada 83's binary fixed point ("bias toward powers of 2"). It
+     compares a COBOL `PIC` salary field with the Ada declaration.
+     There are decades of use in government and defense systems.
+   - **Static checks.** Each declaration is a distinct type with its
+     scale fixed at compile time, and mixing types needs an explicit
+     conversion. That is the named-spec approach Tom recommends.
+   - **For us.** Ada's types catch mixing types, but not the
+     compound-interest bug inside one type.
+   - **To check.** From memory, conversions truncate unless `'Round`
+     is used.
+
+2. **Kennedy, units of measure: the exemplar**
+   ([Types for Units-of-Measure, 2010](https://researchr.org/publication/Kennedy09/bibtex),
+   [Relational Parametricity and Units of Measure, POPL 1997](https://www.microsoft.com/en-us/research/wp-content/uploads/1997/01/relationalparametricityandunitsofmeasure.pdf),
+   [thesis](https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-391.pdf),
+   [F# slides](https://www.kb.ecei.tohoku.ac.jp/ml2008/slides/kennedy.pdf)).
+   - **What it is.** Arithmetic on type indices, inferred, checked, and
+     erased before code generation, shipped in a mainstream language
+     (F#). That is exactly the shape proposed here, and the template
+     to follow. See [Kennedy's units as the
+     template](#kennedys-units-as-the-template) below for what carries
+     over and where `Max` goes beyond it.
+   - **Static checks.** Unit exponents add under `*`, as scales do
+     (`Plus`). Units must be *equal* under `+`, where scales take
+     `Max`.
+   - **Examples.** Not decimal ones, but good evidence that
+     programmers accept arithmetic in types when inference hides it.
+
+3. **Catala**
+   ([ICFP 2021](https://arxiv.org/abs/2103.03198),
+   [runtime source](https://ocaml.org/p/catala/0.5.0/src/catala.runtime/runtime.ml.html)).
+   - **What it is.** A language for turning statutes into code.
+   - **Examples.** It was used on US tax §121 and on French family
+     benefits, where it found a bug in the official implementation.
+     The paper doesn't say whether that bug involved rounding.
+   - **Static checks.** `money` is a separate type ("Monetary amounts
+     have type money"). The paper doesn't discuss rounding.
+   - **Rounding in practice.** The v0.5 runtime rounds `money ×
+     decimal` to the nearest cent, a fixed choice no statute names.
+     The statutes' tests are worth mining for examples.
+
+4. **Cowlishaw, "Decimal Floating-Point: Algorism for Computers",
+   ARITH 2003**
+   ([PDF](https://www.cs.tufts.edu/~nr/cs257/archive/mike-cowlishaw/decimal-arith.pdf)).
+   - **What it is.** The reasoning behind General Decimal Arithmetic
+     and IEEE 754's decimal formats.
+   - **Examples.** The best source of decimal done wrong: binary
+     floating point on money, and the case for round-half-up "for tax
+     purposes and in Europe". His
+     [FAQ](https://speleotrove.com/decimal/decifaq1.html) shows a 5%
+     tax on $0.70 coming out as $0.73 in binary instead of $0.74.
+     [cowlishaw-test-cases.md](cowlishaw-test-cases.md) rates the
+     approaches against its cases.
+   - **For us.** It argues for keeping a value's scale through
+     arithmetic, which the type rules here encode.
+   - **Static checks.** None; it's about run-time arithmetic.
+
+5. **COBOL migration**
+   ([IBM WCA4Z testing](https://arxiv.org/abs/2504.10548v1),
+   [WCA4Z quality evaluation](https://arxiv.org/html/2507.23356v1),
+   [IRONPROOF](https://arxiv.org/pdf/2610.11073)).
+   - **Examples.** Failures, mostly by admission. IRONPROOF, a COBOL
+     to Python translator with SMT equivalence checking, models values
+     as exact rationals, without `ROUNDED` or truncation, so it can
+     miss exactly the differences in `decimal-rounding-examples.md`.
+   - **Static checks.** None. IBM relies on generated tests, because
+     equivalence is undecidable.
+   - **For us.** The gap scale types could fill.
+
+6. **Boldo, Faissole and Tourneur, ARITH 2018, and Flocq**
+   ([average paper](https://www.lre.epita.fr/dload/papers/boldo.18.arith.pdf),
+   [Flocq](https://hal.archives-ouvertes.fr/inria-00534854),
+   [binary64/decimal64 comparison](https://core.ac.uk/download/84982381.pdf)).
+   - **Examples.** A trap specific to decimal: the usual average
+     formula can round wrongly in base 10. It's a good test case.
+   - **Static checks.** Proofs in Coq, far heavier than a type
+     checker.
+
+7. **Darulova and Kuncak, "Sound Compilation of Reals", POPL 2014**
+   ([paper](https://people.mpi-sws.org/%7Eeva/papers/popl2014.pdf),
+   [TOPLAS 2017, Rosa](https://arxiv.org/abs/1410.0198)).
+   - **Static checks.** A static analysis that picks fixed-point or
+     float precision to meet error bounds. Its sizing of
+     intermediates is related to `Max` and `Plus`.
+   - **For us.** The goal differs: bounded error, not exact rounding
+     that a rule prescribes.
+   - **Examples.** None financial.
+
+8. **Merigoux, Monat and Protzenko, "A Modern Compiler for the French
+   Tax Code", CC 2021**
+   ([arXiv](https://arxiv.org/abs/2011.07966v3),
+   [Mlang](https://github.com/MLanguage/mlang)).
+   - **Examples.** A real tax computation. Its `--precision` option
+     suggests the numeric representation was a live issue.
+   - **Read.** The numeric sections weren't seen.
+
+9. **Rounding in GCC's ISO 18037 fixed point**
+   ([arXiv 2001.01496](https://arxiv.org/pdf/2001.01496)).
+   - **Examples.** By its title, a shipped fixed-point implementation
+     rounding wrongly. It's a reason to test rounding on all seven
+     backends.
+   - **Read.** Not read.
+
+10. **P2159R1, A Big Decimal for C++**
+    ([proposal](https://www.cstdbill.com/p2159r1.html)).
+    - **What it is.** The scale and rounding mode are run-time
+      settings, the opposite design.
+    - **For us.** Useful as a contrast.
+
+11. **Lawsky, "Tax Law and Flexible Formalizations", 2024**
+    ([PDF](https://lawreview.uchicago.edu/sites/default/files/2024-11/Lawsky_Tax%20Law%20and%20Flexible%20Formalizations.pdf)).
+    - **For us.** Context on formalizing tax law; no arithmetic.
+
+### Kennedy's units as the template
+
+What carries over directly:
+
+- **Indices on a numeric type**, which never reach the backends. In
+  Temper, number types are erased before TmpL.
+- **Multiplication adds indices.** A unit `m^a × m^b` is `m^(a+b)`.
+  A scale is one natural number, so Kennedy's unification over
+  abelian groups shrinks to a single equation, `S = A + B`.
+- **Literals get their indices from their text.** F#'s `2.0<m>`
+  becomes `dec"2.00"`.
+- **Division needs no `Minus`.** Units subtract under `/`, but a
+  decimal quotient takes an explicit target scale, so the result type
+  comes from the target.
+
+Where the other sources want `Max`, and Kennedy's equality doesn't
+give it:
+
+1. **Adding different scales.** General Decimal Arithmetic and IEEE
+   754 give a sum the larger scale, and SQL Server's `+` and `-` give
+   it `max(s1, s2)` (see
+   [decimal-rounding-examples.md](decimal-rounding-examples.md)).
+   Kennedy requires equal units, so `balance + interest`, with
+   `Decimal<N2>` and `Decimal<N4>`, would need an explicit widening of
+   `balance` first. Widening is exact, so it is only noise. Ada's
+   rule, from memory, is the same: both operands of `+` must have one
+   type.
+2. **Joining branches.** SQL Server gives `UNION`, `EXCEPT`, and
+   `INTERSECT` the scale `max(s1, s2)`. The Temper equivalent is
+   `if (waived) { dec"0" } else { fee }`, which is `Decimal<N2>`.
+   Under equality, both branches would need the same scale. (F#
+   avoids this for zero alone, with a unit-polymorphic `0.0<_>`.)
+
+No source wants `Min` on scales. SQL Server's only `min` is in the
+precision of `%`, which counts integer digits, and integer digits stay
+out of types.
+
+How much `Max` actually saves:
+
+- **In concrete code, nothing new is needed.** With subtyping on
+  scales (`Decimal<N2> <: Decimal<N4>`), both cases above type-check
+  with Kennedy-style signatures, e.g. `plus<S>(x: Decimal<S>, y:
+  Decimal<S>): Decimal<S>`. The checker solves `S ≥ 2, S ≥ 4` with the
+  least solution, 4. It computes a maximum, but no `Max` appears in
+  any type.
+- **Only generic code needs `Max` written in a type.** Inside
+  `fn f<A, B>(x: Decimal<A>, y: Decimal<B>)`, the type of `x + y` is
+  `Decimal<Max<A, B>>`, which can't be named otherwise. The
+  alternatives are bounded variables (`S >: A, S >: B`), or giving
+  both parameters one variable and letting callers widen. Financial
+  code mostly uses concrete scales (`N2` for money, `N4` for rates).
+
+So Kennedy's design is a very good template:
+
+- **Start with:**
+  - his inference, restricted to one natural number;
+  - subtyping on scales, with least solutions for lower bounds;
+  - `Plus` for `*`.
+- **Add `Max` as a type operator** only if generic libraries over
+  scales turn out to need it.
+- **Leave out `Min`.**
+
+That also reorders Steps 1 and 2: subtyping on concrete scales is
+small, and the full lattice with `Max` and `Min` can wait.
+
+What to read first:
+
+- Kennedy's 2010 chapter, as the template for the type rules.
+- Ada's Annex F and its `'Round` rules, for the static design.
+- Cowlishaw's FAQ, for examples of failure, now in
+  [cowlishaw-test-cases.md](cowlishaw-test-cases.md).
+- Catala's test suites, for statutory examples with expected answers.
+
 ## Open questions
 
 1. **Bound or exact.** Should `Decimal<S>` mean "scale at most `S`"
@@ -307,3 +659,7 @@ out:
    same number types?
 5. **Order of work.** Should Step 1 come before #697's variance, given
    that it covers the COBOL example alone?
+6. **Lexical rounding.** Should `withRounding` exist, given Tom's "every
+   call names a mode"? If so, does it cover lambdas written inside the
+   braces, and should it be allowed to cover division as well as
+   narrowing?
