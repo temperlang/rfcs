@@ -43,7 +43,7 @@ The ratings:
 | 11 | 1 euro = 340.750 drachmas | ❌ | ✅ | ⚠️ | ⚠️ | ⚠️ |
 | 12 | Daily rate 1.000171, a year | ❌ | ⚠️ | ✅ | ✅ | ✅ |
 | 13 | Phone tax to 6 places | ❌ | ⚠️ | ✅ | ✅ | ✅ |
-| 14 | 1.200 m vs 1.2 m | ❌ | ✅ | ✅ | ? | ? |
+| 14 | 1.200 m vs 1.2 m | ❌ | ✅ | ✅ | ✅ | ✅ |
 
 Cases 4–10 separate decimal from binary, not one decimal design from
 another. They belong in the cross-backend run-time suite: a backend
@@ -52,7 +52,8 @@ can still fail them.
 
 Cases 1, 12, and 13 are where scale in types (T, L) and named specs
 (S) beat plain exact `Decimal` (D). Cases 2 and 3 are beyond any type
-system. Case 14 asks a question the notes haven't answered.
+system. Case 14 raised a question, since decided: scales are exact,
+so a two-digit money field holds 5.00.
 
 ## The cases
 
@@ -170,8 +171,8 @@ an exact result": a scale of 6 × 365 = 2190.
 ### 14. A steel beam: 1.200 m vs 1.2 m
 
 The trailing zeros change the tolerance, from the nearest millimetre
-to within 5 centimetres. It isn't financial, but it asks a question
-the notes haven't answered. Should a `Decimal<N2>` field holding `5`
+to within 5 centimetres. It isn't financial, but it asked a question
+the notes hadn't answered. Should a `Decimal<N2>` field holding `5`
 print `5` or `5.00`?
 
 - **"At most S"** (open question 1): `5` stays scale 0. Subtyping is
@@ -181,9 +182,9 @@ print `5` or `5.00`?
   before TmpL, so the compiler would have to insert a rescale at every
   widening. Subtyping then becomes a coercion that runs.
 
-Real money fields want `5.00`. That's an argument for padding at
-widening, or for formatting by a declared scale, and it should be
-settled before Step 2.
+**Decided 2026-12-25:** "A two digit money field should hold 5.00,
+not 5." Scales are exact, and widening pads. See
+[Exact scales](mvs-notes-on-decimal-precision-in-types.md#exact-scales-decided-2026-12-25).
 
 ## Other sources of cases
 

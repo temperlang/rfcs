@@ -116,7 +116,7 @@ scale.
 | scaleB(x, n) | Q(x) + n † | s(x) − n | `Minus<A, K>` with `K` from a constant |
 | abs, negate, plus | Q(x) | s(x) | `A` |
 | max, min | the chosen operand's | one of s(x), s(y) | `Max<A, B>`, as a bound |
-| reduce (strip zeros) | up to Q(x) + digits | at most s(x) | `A`, as a bound |
+| reduce (strip zeros) | up to Q(x) + digits | at most s(x) | plain `Decimal` (exact scales, decided) |
 | from an integer | 0 † | 0 | `N0` |
 
 Rows marked † are from memory of IEEE 754-2008 §5.2's table of
@@ -151,8 +151,10 @@ What this means for Temper:
   result's. `Minus` appears only for `scaleB` (the proposal's
   `movePoint`). Halving appears only for square root, which is left
   out.
-- **"At most" works better than "exactly".** If `Decimal<S>` means "a
-  scale of at most S", then:
+- **"At most" or "exactly".** *Decided 2026-12-25 for "exactly"; see
+  [Exact scales](#exact-scales-decided-2026-12-25). This bullet is
+  kept for the reasoning.* If `Decimal<S>` means "a scale of at most
+  S", then:
   - every row above is a sound upper bound;
   - `max`, `min`, and `reduce` need no exact rule;
   - the bounds compose, because max and + are monotone in both
@@ -196,6 +198,10 @@ balance's declared type and the product's type are both concrete.
 
 ### Step 2: `Max<A, B> <: N4`, the asked-for check
 
+*Since scales are exact (decided 2026-12-25), this check decides
+where the compiler may insert a padding widening, rather than a
+subtype relation. The comparison of numbers is the same.*
+
 Make number types an ordered lattice, with `Nm <: Nn` exactly when
 `m ≤ n`. Then `Max` is the join and `Min` the meet, and the rules are
 the textbook rules for union and intersection types:
@@ -226,11 +232,12 @@ error, not accepted the way unknown types are today.
 
 ### What Step 2 needs besides
 
-- **Covariance.** For a `Decimal<N2>` to go where a `Decimal<N4>` is
-  wanted, `Decimal`'s parameter must be covariant, which waits on
-  implementing #697's variance in both checkers. Without it, Step 1
-  still works, and a widening is an explicit no-op cast
-  (`x.asScale<N4>()`).
+- **Covariance**, under "at most" only. For a `Decimal<N2>` to go where
+  a `Decimal<N4>` is wanted, `Decimal`'s parameter must be covariant,
+  which waits on implementing #697's variance in both checkers. Under
+  "exactly", which was decided, a widening is instead a padding
+  conversion the compiler inserts, and #697 isn't needed. See
+  [Exact scales](#exact-scales-decided-2026-12-25).
 - **Only for `Decimal`, not fixed types.**
   - A `Decimal<N2>` widens to `Decimal<N4>` for free, because its run
     time value carries its own scale.
@@ -334,10 +341,10 @@ x.roundTo(dec"0.005", halfEven)  // Decimal<N3>, UK VAT's 0.5p
 ```
 
 The signature is `roundTo<T>(increment: Decimal<T>, mode): Decimal<T>`
-for an `x` of any scale. A multiple of an increment with scale `T` has
-scale at most `T`, so this is sound under the "at most" reading (open
-question 1). If `x`'s scale is already at most `T` and the increment
-is a power of ten, nothing is lost. The literal carries both the type
+for an `x` of any scale. The result is always given exactly scale `T`,
+padded if needed, like GDA's `quantize`: rounding 1.1 to `dec"0.05"`
+gives 1.10. If `x`'s scale is already at most `T` and the increment is
+a power of ten, nothing is lost. The literal carries both the type
 and the value, so it needs no explicit type argument, and nothing
 moves from a type to a value.
 
@@ -420,6 +427,47 @@ Risks:
   longer names each one.
 
 Explicit `roundTo` stays available for those cases.
+
+## Exact scales (decided 2026-12-25)
+
+Mike: "A two digit money field should hold 5.00, not 5."
+
+So `Decimal<S>` means *exactly* `S` digits after the point, not at
+most `S`. That settles open question 1 and
+[case 14 of the Cowlishaw cases](cowlishaw-test-cases.md#14-a-steel-beam-1200-m-vs-12-m).
+
+What follows:
+
+- **The exact operations still have exact scales.** Under General
+  Decimal Arithmetic, an exact sum's scale is exactly the larger
+  operand scale, and a product's is exactly the sum: 5 + 0.00 is 5.00,
+  and 0.70 × 1.05 is 0.7350. So `Max` and `Plus` are exact, not
+  bounds.
+- **Narrowing gives exactly the target.** `roundTo`, `divide`, and
+  conversions pad as `quantize` does: rounding 1.1 to `dec"0.05"`
+  gives 1.10.
+- **Widening is a conversion, not subtyping.** A `Decimal<N2>` going
+  where a `Decimal<N4>` is wanted gets padded. That's always exact.
+  Types are erased before TmpL, so the compiler inserts the padding,
+  as it would for `Int32` to `Int64`.
+- **No covariance.** A `List<Decimal<N2>>` isn't a
+  `List<Decimal<N4>>`, since that would need a copy. Widening applies
+  to values only. So Step 2 doesn't wait on #697's variance, and
+  Kennedy's equality-based design fits even better.
+- **Joining branches pads.** In `if (waived) { dec"0" } else { fee }`,
+  `dec"0"` becomes 0.00.
+- **Value-level `max` and `min`** of a `Decimal<N2>` and a
+  `Decimal<N4>` return a `Decimal<N4>`, padded.
+- **The plain `Decimal` type means any scale.** Operations whose
+  result scale depends on the value return it: `stripZeros`, and
+  `toSignificant`. Going from `Decimal` to a fixed scale needs a mode,
+  or `unnecessary`.
+- **Equality stays by value.** A `Decimal<N1>` holding 7.5 equals a
+  `Decimal<N3>` holding 7.500; one side is widened before comparing.
+- **Formatting needs no type information.** Each run-time value
+  carries its scale (Tom's coefficient and exponent), and after the
+  padding conversions that scale always matches the static type. So
+  `5.00` prints as `5.00` on every backend.
 
 ## Related work
 
@@ -609,12 +657,12 @@ out of types.
 
 How much `Max` actually saves:
 
-- **In concrete code, nothing new is needed.** With subtyping on
-  scales (`Decimal<N2> <: Decimal<N4>`), both cases above type-check
-  with Kennedy-style signatures, e.g. `plus<S>(x: Decimal<S>, y:
-  Decimal<S>): Decimal<S>`. The checker solves `S ≥ 2, S ≥ 4` with the
-  least solution, 4. It computes a maximum, but no `Max` appears in
-  any type.
+- **In concrete code, nothing new is needed.** With implicit widening
+  (`Decimal<N2>` to `Decimal<N4>`, padding with zeros), both cases
+  above type-check with Kennedy-style signatures, e.g. `plus<S>(x:
+  Decimal<S>, y: Decimal<S>): Decimal<S>`. The checker solves `S ≥ 2,
+  S ≥ 4` with the least solution, 4, and widens the other operand. It
+  computes a maximum, but no `Max` appears in any type.
 - **Only generic code needs `Max` written in a type.** Inside
   `fn f<A, B>(x: Decimal<A>, y: Decimal<B>)`, the type of `x + y` is
   `Decimal<Max<A, B>>`, which can't be named otherwise. The
@@ -626,13 +674,14 @@ So Kennedy's design is a very good template:
 
 - **Start with:**
   - his inference, restricted to one natural number;
-  - subtyping on scales, with least solutions for lower bounds;
+  - implicit widening between scales, which pads, with least
+    solutions for lower bounds;
   - `Plus` for `*`.
 - **Add `Max` as a type operator** only if generic libraries over
   scales turn out to need it.
 - **Leave out `Min`.**
 
-That also reorders Steps 1 and 2: subtyping on concrete scales is
+That also reorders Steps 1 and 2: widening between concrete scales is
 small, and the full lattice with `Max` and `Min` can wait.
 
 What to read first:
@@ -645,9 +694,10 @@ What to read first:
 
 ## Open questions
 
-1. **Bound or exact.** Should `Decimal<S>` mean "scale at most `S`"
-   (covariant, sound for every operation) or "exactly `S`" (simpler to
-   explain, but no rule for max, min, or reduce)?
+1. ~~**Bound or exact.**~~ Decided 2026-12-25: exactly `S`. See
+   [Exact scales](#exact-scales-decided-2026-12-25). Max, min, and
+   reduce are covered: max and min pad, and reduce returns plain
+   `Decimal`.
 2. **Negative scales.** Can scales be negative (`1E+3` has scale −3)?
    Then number types need integers, not just naturals, and `Minus`
    doesn't have to saturate.
