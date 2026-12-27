@@ -22,8 +22,10 @@ need rewording for `_ =`.
   a dropped `orelse`. Parentheses don't change it.
   - A value in statement position is **dropped**, except the last
     statement of a block whose value is used (a branch of a used `if`
-    or `when`, a used `do { }`, or a function body whose result isn't
-    `Void`) and a module's last statement, which the REPL shows. A
+    or `when`, a used `do { }`, or the body of a function whose result
+    isn't `Void` and that isn't a generator, whose call makes the
+    generator, an async block's included) and a module's last
+    statement, which the REPL shows. A
     dropped `if` or `when` also drops each branch's last expression, a
     `when` arm's included.
   - Every other value is used: an initializer, an argument, an
@@ -124,14 +126,19 @@ what one means.
     parentheses, as do `ls[(i = 2)]` and `return (x = 1)`.
   - Bare, each is an error: "Use parentheses for an assignment as a
     value: `(x = y)`", or, as an argument, "Temper has no named
-    arguments; to assign here, write `(x = 2)`".
+    arguments; to assign here, write `(x = 2)`". A declaration's
+    parameters aren't arguments (`let f(k = 3)`, `fn (k = 3)`), but a
+    constructor's untyped default (`constructor(k = 3)`) is that error,
+    and still declares its parameter, so it's the one error.
   - It's a grammar rule, checked when parsing, with no types involved.
 
   *Tests:* *(new)* "`a = b = 42`, `ls[i++]`, and `--i >= 0` keep their
   values"; in `parse/edge-cases.cases`, "`ls[(i = 2)]`, `f((i = 2))`,
   `if ((x = next()) != null)`, and `while ((n = read()) > 0)` parse",
   "bare `ls[i = 2]` and `return x = 1` are errors", "bare `f(i = 2)`,
-  `if (x = y)`, and `while (x = y)` are the no-named-arguments error",
+  `if (x = y)`, and `while (x = y)` are the no-named-arguments error";
+  in `settle/class-types.cases`, "an untyped constructor default is one
+  error, and still the parameter";
   "`a = b = 42` and `let y = x = 5` need no parentheses", "`ls[i++]`,
   `x += 1` as an operand, and `--i >= 0` need none".
 
@@ -142,23 +149,52 @@ what one means.
     doesn't return `Never` (or `Never<…>?`), is an error unless its
     callee is `@mayIgnoreResult` (R9) or it's written `_ = …` (R10):
     "The result of f is unused; use it or write `_ = …`", adding "f's
-    author can mark it `@mayIgnoreResult`" when f is a declaration.
-    Operators, `as` and `is`, indexing, `new`, and object literals
-    count as calls.
-  - **Pure values.** A dropped name, literal (list literals included),
-    or member read that isn't a call: "This has no effect".
+    author can mark it `@mayIgnoreResult`" when f is a declaration, or
+    "Get's author can …" for a call through a value of the `@fun`
+    interface `Get`, its `apply` called by name too. The name is as
+    written: `twice` for an instance extension `twiceInt`, `put` for an
+    `@overload("put")` method. Operators, `as` and `is`, indexing,
+    `new`, and object literals count as calls, and their names are in
+    backticks: "The result of `==` is unused". So does a tagged string,
+    whose tag runs, by the tag's name: "The result of sql is unused",
+    and a getter's read, core's too, by the getter's name, with no
+    author to ask, since a getter can't be marked (R9): "The result of
+    dbl is unused; use it or write `_ = …`" (Tom, 2026-12-25).
+  - **`&&`, `||`, and `??`** are operators too, though they choose
+    which operand runs: a dropped one is one error at the operator,
+    "The result of `&&` is unused", and its operands aren't dropped
+    values (Tom, 2026-12-24).
+  - **Unused values.** A dropped name (`this` too), literal (list
+    literals and string templates included), or field read: "This
+    value is unused" (Tom, 2026-12-25). `void`, a `Void` value, needs
+    nothing.
   - **Not `if`, `when`, blocks, `do { }`, or `orelse`.** Their own
     value is never checked, and they're never `@mayIgnoreResult`; the
     values they drop are, and errors point there. One whose values
     are all `Void` needs nothing.
+  - **A declared `Void` function's last value,** through an `if` or
+    `when` too, keeps the error it has: `let f(): Void { 1 }` is
+    "Cannot assign to Void from Int32", not R8's (Tom, 2026-12-24).
+  - **It's only an error:** the code still means what it says, and
+    runs as written.
 
   *Tests:* "a call's unused non-Void result is an error" *(from option
   0)*; testkit `classes` (a marked method) and `modules` (a marked
-  imported function); *(new)* "a dropped name, literal, or list literal
-  has no effect", "a dropped if passes unused to each branch: a
-  non-Void call errs at the call", "a dropped when with a pure value in
-  an arm: has no effect, at the arm", "a Void if/else and when need
-  nothing".
+  imported function); "a dropped name, literal, or list literal is an
+  unused value", "a dropped if passes unused to each branch: a non-Void
+  call errs at the call", "a dropped when with a pure value in an arm:
+  an unused value, at the arm", "a Void if/else and when need nothing",
+  "lowered operators and string templates as statements: one error
+  each, at the operator (R8)", "a for header's parts and loop bodies
+  drop their values (R1, R8)", "an unresolved call is no unused result:
+  one error per site (R8)", "a generator's or async block's body drops
+  its last value (R1, R8)", "a Void body's statements are checked
+  through labeled blocks, constructors, and setters (R8)", "unused
+  results name what was written: extensions, overloads, getters,
+  apply, this (R8, R9)", "lowered operators in a dropped if's branches
+  and a for header: one error each (R8)", "a dropped tagged string is
+  its tag's unused result (R8)"; funtest `control-flow/bubble` (drops
+  inside an `orelse`'s block run in order).
 - **R9. `@mayIgnoreResult`** marks a function whose callers may drop
   its result: a handle, an id, the builder itself, or what a `remove`
   removed. The declaration a call resolves to decides, so a marked
@@ -169,17 +205,28 @@ what one means.
   - **Overrides** inherit it and can't remove it; one may add it, and
     every further override inherits that. Overriding several methods,
     one marked one is enough.
-  - **Fun interfaces:** a `@fun` interface's method may carry it, and
-    calls through that type are checked against it. A function
-    literal or reference passed as one needs nothing.
+  - **Fun interfaces:** a `@fun` interface's method may carry it, or
+    the interface itself in the short form (`@mayIgnoreResult @fun
+    interface Step(): Int;`), and calls through that type are checked
+    against it. A function literal or reference passed as one needs
+    nothing.
+  - **Nowhere else:** on anything but a function or method whose
+    result isn't `Void`, as a class, a getter, a constructor, or a
+    `let` that isn't a function, it's an error: "`@mayIgnoreResult`
+    marks only a function or method whose result isn't Void". So is
+    `@mayIgnoreResult()`, which still marks. Neither changes what the
+    code does.
   - **Hosts** with an opt-out mark carry it (see "Host equivalents").
 
-  *Tests:* *(from option 0)* the marked core and std members in
-  `builtins.cases`, a marked method and function in `types.cases`, and
-  testkit `classes` and `modules`; *(new)* "a marked trailing-block
-  call as a statement", "an override inherits @mayIgnoreResult", "an
-  override can't remove it, and may add it", "a call through a marked
-  fun interface may be dropped".
+  *Tests:* the marked core and std members in `builtins.cases` and
+  `settle-std/collections.cases`, a marked method and function in
+  `types.cases`, and testkit `classes` and `modules`; "a marked
+  trailing-block call as a statement", "@mayIgnoreResult marks a
+  short-form fun interface's apply, and only functions with results",
+  "an override inherits
+  @mayIgnoreResult, and can't remove it", "an override may add
+  @mayIgnoreResult, and one marked method is enough", "a call through
+  a marked fun interface may be dropped".
 - **R10. `_ = e` is the one drop form.** It evaluates `e` and keeps
   nothing. It's an assignment statement (R6), so it ends in `;` (R3).
   Core's `ignore` is gone, so a library may declare its own.
@@ -198,8 +245,10 @@ what one means.
   settling makes a drop" (`parse/edge-cases.cases`); *(from option 0)*
   "`_ = x` drops x's value", "`_` is no name: reading it or declaring
   it is an error"; the `names/core-shadows` funtest keeps a module's
-  own `ignore`; *(new)* "`_ = v()` for a Void v is an error", "`_ =
-  apply { 1 }` drops a generic value", "`ignore` isn't declared".
+  own `ignore`; "`_ = v()` for a Void v is an error", "`_ = apply { 1
+  }` drops a generic value", "`ignore` isn't declared", and, of a
+  string template or a `?.` call, in "`_ = x` drops x's value"
+  (`accepted_cases_validate_in_tmpl` checks its tmpl).
 
 ## `when` arms
 
@@ -451,7 +500,48 @@ must-use mark could take it inverted (see "Future work").
   type arguments (`core_capabilities` tests it). A block lambda's
   `Void` body bound to a non-`Void` type parameter should be an error,
   but today only translation catches it (t1488).
-- **`_ = e`** generates the same code as a dropped `Void` call.
+- **`_ = e`** generates the same code as a dropped `Void` call: only
+  what of `e` may do something runs (tmpl's `discarded`), never an
+  optional argument left out (`Omitted`), as of `"a${n()}"` or
+  `o()?.toString()`, which was invalid tmpl on `main` too (t2302).
+  A dropped block value whose statements are each a value alone and
+  whose value does nothing, as `do { _ = f(); } orelse …` makes, runs
+  just its statements, each spanned as before, so Rust writes
+  `if f().is_err()`, not a closure.
+- **R8's checker** (`typing/unused.rs`) runs once calls are resolved,
+  top down, so each node knows whether its value is dropped. Settling
+  records the `if`s and blocks it lowers `&&`, `||`, and `??` to, so
+  their parts aren't checked, and the values its other lowerings make
+  (`#null`, `#true`, a temporary holding an old value) aren't written,
+  so aren't checked either. One error per mistake: a value standing in
+  for an assignment that isn't performed (to a `let`) and `a === b`,
+  already errors, aren't checked again. After a call that never
+  returns, flow typing leaves some values unknown, which aren't
+  checked. R8's errors are the one kind that the interpreter and
+  backends ignore, so the code runs as written. A function's body is
+  placed by the function's type as typing recorded it, a literal's
+  result from what its place wants; a generator's is always dropped.
+  `this` is a temporary name, but declared by its class's scope, not
+  by expansion, so it's checked. Settling records the name an
+  extension or overload call was written with, and a tagged string's
+  lowering as a call of its tag. A member read is a getter's when it
+  resolves to a `Let` with the getter role or to a core member declared
+  `get` (`CoreMember::is_getter`); a misplaced mark on a getter doesn't
+  let its reads be dropped.
+- **Open question (Tom):** whether a module's last value should be
+  used only in the REPL (`MODULE_VALUE` in `unused.rs`). A dropped
+  `await` isn't checked yet (t2319).
+- **R9's marks** are kept by the `Let` they mark (`@mayIgnoreResult`
+  on a function or member), with the mark's span, and core's by
+  `CoreMember`; an override is marked if any member it overrides in its
+  class's supertypes is. A short-form `@fun` interface hands its mark
+  to the `apply` it declares. R8's walk checks each mark it passes, so
+  a misplaced one is reported once, and like R8's errors, it doesn't
+  stop the interpreter or backends.
+- **Constructors' untyped defaults (R7):** the grammar makes `k = 3`
+  in a constructor's parameters an assignment with its error, and the
+  frontend reads it as the parameter `k` with default 3, so nothing
+  else is reported.
 - **R13 (Shaw and Tom on #701, 2026-12-10):** the grammar reports each
   extra `;` as it skips it, keeping the tree. `temper fmt` asks the
   grammar which `;`s are extra, removes them, and checks the tree stays
