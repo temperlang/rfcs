@@ -6,6 +6,9 @@ ways to organize the frontend, and a hybrid, against what Tom wants from
 it, with a prototype measurement. Read against Temper main at
 `9672d646`. Builds on the [distilled spec](claude-distilled-spec.md) and
 the [plan](claude-plan.md). Suggestions only; nothing here is decided.
+Rechecked against main `12cf4206a` (2026-12-29): the comparison and
+recommendation stand; what has landed since is in the
+[plan's status](claude-plan.md#status-on-main-2026-12-29).
 
 ## Short answer
 

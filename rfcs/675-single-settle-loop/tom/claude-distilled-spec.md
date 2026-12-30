@@ -15,9 +15,15 @@ Scope, as Tom set it (2026-12-02): unify settling and typing where
 that's simpler and faster, improve the frontend's compile-time
 interpreter, and look for a faster or simpler frontend overall.
 
-Tests don't exist yet; each rule names the tests it would need, and
-the [plan's rules table](claude-plan.md#rules-by-chunk) says which
-chunk brings it.
+Each rule names the tests it needs, and the
+[plan's rules table](claude-plan.md#rules-by-chunk) says which chunk
+brings it.
+
+**Status on main `12cf4206a` (2026-12-29).** True on main: S5 and C4;
+L2 for `if` and `orelse` (an `AnyValue` join), but not its
+`@mayDowncastTo(false)` clause (plan, open question 1); L1 only in an
+unannotated `let`. The rest isn't started. Details:
+[plan, "Status on main"](claude-plan.md#status-on-main-2026-12-29).
 
 ## In one paragraph
 
@@ -33,8 +39,8 @@ whole-tree passes, and is faster), then **one loop** in which a unit is
 typed as soon as it has expanded (which lets macros and compile-time
 evaluation wait on types), then **compile-time evaluation from the
 loop** through one entry point. Parsing, a third of the frontend's
-time, and settling each library once are the other big speed levers,
-tracked beside this RFC.
+time, is the other big speed lever, tracked beside this RFC; settling
+each library once (the library cache) is done.
 
 ## Specification
 
@@ -62,8 +68,7 @@ tracked beside this RFC.
   If that supertype is above a `@mayDowncastTo(false)` type (`Int32`,
   `String`, `List`, and the other final builtins), so no `is` or `as`
   could recover a branch from it, it's an error asking for a declared
-  type, the same rule and message as a generic call's join. Today such
-  a value is unknown and every backend stops at it. *Tests:* `let x =
+  type, the same rule and message as a generic call's join. *Tests:* `let x =
   if (c) { dog } else { cat }` then `x is Dog`, built and run on all
   backends; `"${if (c) { 1 } else { "a" }}"` and `"${f() orelse
   "none"}"` with `f(): Int throws Bubble`, each the error; the same
@@ -280,11 +285,10 @@ rules assume them.
 
 ## Evidence
 
-- On main, an unannotated `let f = fn (x) { x + 1 }` is already an
-  error; `[fn (x) { x }]` passes the frontend and fails in tmpl's
-  validator (T3), and `let x = if (c) { 1 } else { "a" }` used in a
-  template stops every backend ("an expression of unknown type").
-  These are the to-dos t1381 and t1395.
+- On main (`12cf4206a`), an unannotated `let f = fn (x) { x + 1 }` is
+  an error, but a literal in other places with nothing wanted isn't
+  yet (t1381). `let x = if (c) { 1 } else { "a" }` is an `AnyValue`
+  since #697 (t1676; first found as t1395).
 - The named-fun-types branch found that typing wants no type for a
   call's arguments under explicit type arguments or named arguments
   (t1378), which is why its untargeted-literal error is still limited

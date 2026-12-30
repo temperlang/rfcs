@@ -3,10 +3,192 @@
 By Claude Code (Claude Opus 5.5), 2026-12-02, for
 [#675](https://github.com/temperlang/temper/issues/675). The companion
 to the [distilled spec](claude-distilled-spec.md), whose rule numbers
-(L, S, C) this uses. Read against Temper main at `9672d646`.
+(L, S, C) this uses. Read against Temper main at `9672d646`;
+refreshed against main `12cf4206a` on 2026-12-29 (the next section).
 Suggestions only; nothing here is decided.
 
-## Today, step by step
+## Decided (Tom, 2026-12-29)
+
+- **L2's `@mayDowncastTo(false)` error for branches:** dropped. Branches
+  that share no type join to `AnyValue`, as on main.
+- **Chunk 2 waits for checked-results to merge,** so its unused-values
+  walk folds into the new typing walk once.
+- **S3 (sorted diagnostics)** lands after checked-results, when-commas,
+  and #714 merge.
+- **Start:** not yet. Before starting, rewrite the steps as fewer,
+  bigger replacements (one typing walk; declaration queries plus one
+  loop; compile-time evaluation), each switched over with the old code
+  deleted at once.
+
+## Decided (Tom, 2026-12-30)
+
+- **Typing in the first pass:** type each unit in round 1 as it
+  expands, beside the untouched second pass, which checks the first's
+  results (a disagreement fails tests); what the first pass can't type
+  yet it defers, counted until zero; then the second pass goes. The
+  stages are in [claude-first-pass-typing.md](claude-first-pass-typing.md),
+  which supersedes "Current steps" 2 and 3 below, the typing half of
+  step 5, and chunks 2 and 3 of the 2026-12-02 plan.
+
+## Status on main (2026-12-29)
+
+### Already true on main
+
+- **Chunk 1, all but S3** (#710): `--timings` (C4) and linear forcing
+  (S5), with `settling_time_grows_linearly` beside the driver's
+  `building_time_grows_linearly` (#705). Also from that branch: alias
+  chains ended once per round (`Scopes::end_aliases`, t1420) and
+  lookups indexed by scope and name (t1421).
+- **The library cache** (#710): every library, std's program included,
+  settles once per command through `LibraryCache`, so "each importer
+  settles its dependencies again" is gone, and the cross-library order
+  the typing spec's O2 asks for exists.
+- **L2, mostly** (#697): an `if` or `orelse` whose branches share no
+  type, with nothing wanted, is `AnyValue` (`AnyValue?` with a null
+  branch), as in Kotlin, and a use needing more is an error (settle
+  `types.cases`, "if and orelse values whose branches have no common
+  type are AnyValues"). Not done: L2's `@mayDowncastTo(false)` error for
+  branches (open question 1). Generic calls already have it
+  (`joined_apart`).
+- **Typing holes closed** (#697): class against core nominal types
+  decided (t1677), operators and members on `AnyValue` checked (t1675),
+  a null-valued name rejected where non-null is wanted (t1669), and a
+  guard: in a library with no other error, an expression typing
+  couldn't work out is an error ("Temper couldn't work out the type
+  of …", t1679, in `type_all_exprs`). That guard is chunk 2's safety
+  net: a node `type_unit` forgets fails tests at once.
+- **L1, partly** (#709): an untargeted function literal or reference is
+  an error in an unannotated `let`; everywhere else is still t1381,
+  and wants under explicit type arguments or named arguments are still
+  t1378.
+
+### What changed in the code
+
+- `settle_round` now runs, between rounds: `drop_dead_branches`,
+  `report_data_not_classes` (#695, `@data`), `end_aliases`, and
+  `queue_typing`, which itself calls `find_flow_facts` and fills the
+  parent table. After round 2: `check_types` (check walk, then fields
+  first, definite assignment, exports, members, then `type_all_exprs`
+  with the t1679 guard), then assert messages. Order and autoescaping
+  follow in `settle()`; autoescaping now plans only a round's nodes.
+- Typing grew from 12,667 to about 15,800 lines (fun interfaces,
+  generic calls, object spread, members). `forced` and `Result<_,
+  Fact>` are still threaded through about 60 functions each. The
+  three cycle guards (`initializing`, `aliases`, `solving_for_lists`)
+  are still there.
+- The parent table now has about 28 readers in 7 files, 7 of them in
+  `autoescape.rs` (`type_new_nodes` and `note_parents_under` re-type
+  the nodes its plans make). Removing the table (chunk 2) has to give
+  those a way to type new nodes.
+- The frontend is about 52,000 lines (from 46,000): expansion 10,700,
+  typing 15,800, interpreter 6,700, tmpl 6,700, REPL 2,300.
+
+### Open branches to rebase over
+
+The spec stays standalone against main; these are only where the
+plan's code work must rebase.
+
+- **checked-results** (RFC 698): adds `typing/unused.rs`, one more
+  top-down walk after `type_all_exprs` (timed as "unused values") that
+  passes each node where its value goes (used, dropped, or `Void`
+  wanted). That's the same shape as `type_unit`, so chunk 2 should fold
+  it in as part of the place each child is given, not keep a second
+  walk. It also changes `expr_type` (assignments' values; loops that
+  never end are `Never`, `never_ends`), makes `Library`'s diagnostics
+  private behind `diagnostics()` and `push_diagnostic`, and keeps only
+  the first of equal diagnostics, by hash. That accessor is the one
+  place S3's sort and chunk 2's buffered diagnostics belong, and the
+  dedup softens the "redone steps report twice" risk.
+- **when-commas** (on top of checked-results): parser and `temper fmt`
+  only in the frontend's sense (`grammar.rs`, `parse.rs`); it conflicts
+  with a parser speed pass, not with the chunks, but it and
+  checked-results change many expected diagnostics, which is what S3's
+  timing turns on.
+- **error-custom-kinds** (#714, RFC 164's S10): removes the
+  fold leniency (`may_fold`) from typing, which the typing spec's T2
+  needs; it also churns diagnostics.
+
+### Obsolete or easier now
+
+- Chunk 1 and the library cache are done; only S3 remains of chunk 1.
+- Chunk 3 shrinks to L1 (t1381, t1378) and L2's open clause.
+- The speed table's "settling dependencies per importer" row is done.
+- The 2026-12-03 baselines are stale (typing changed a lot); each
+  chunk measures main and the branch back to back with `--timings`.
+
+### Risks, added
+
+- **Chunk 2 is bigger than planned:** more typing, the parent table's
+  autoescape readers, and the unused-values walk to fold in.
+- **One loop (chunk 5) has more "after expansion" steps** to make per
+  unit or per module: `end_aliases` (per round today),
+  `report_data_not_classes` ("left once expansion settles"), and
+  dead-branch dropping, which the typing spec's decision 5 wants gone
+  anyway; removing it first makes chunk 5 easier.
+
+### Current steps
+
+*Steps 2 and 3, and step 5's typing, are superseded by
+[claude-first-pass-typing.md](claude-first-pass-typing.md)
+(2026-12-30); steps 1, 4, and 6 stand.*
+
+Sizes: S under 300 lines changed, M under 1,000, L more. Each: tests
+first (failing, or pinning today's output where the step must not
+change it), then code, `libdiff.py`, frontend tests, every backend's
+goldens, and `--timings` back to back with main.
+
+1. **S3, sorted diagnostics** (S). As planned below, in
+   `Library::diagnostics()` once checked-results lands. *Tests first:*
+   a settle case with an expansion error after a type error in one
+   file (fails on main); the fuzzer's check that output comes out
+   sorted. *When:* after checked-results, when-commas, and
+   error-custom-kinds merge, or just before the last of them.
+2. **One typing walk** (S2), in three changes, after checked-results
+   merges:
+   - 2a (M): `type_unit` replaces the check walk and `type_all_exprs`,
+     keeping the parent table and the t1679 guard. *Tests first:* a
+     settle case pinning deeper-first error order inside nested calls
+     and branches; the guard over settle cases, funtests, std, and the
+     showcase libraries stays clean. *Gate:* identical output.
+   - 2b (M to L): wants passed down; the parent table and
+     `wanted_type`'s climbing go; object literals decided in the walk;
+     autoescape types its new nodes with `type_unit`, given the
+     replaced node's recorded type as the want. *Tests first:* an
+     object literal in each want position (argument, field, `return`,
+     branch, list element) and an autoescaped tag in a call argument,
+     both pinned. *Gate:* identical output, lines removed net, settle
+     at least 10% faster on Kelpto.
+   - 2c (S to M): unused values (RFC 698) in the same walk; `unused.rs`
+     goes. *Tests:* checked-results' cases unchanged.
+3. **L1 everywhere** (S to M): t1381 and t1378 on 2b's wants. *Tests
+   first:* L1's cases (each "nothing wanted" position, `ls.map<String>
+   { … }`, named arguments, one error for an undeclared callee's
+   literal), failing on main.
+4. **Declaration queries** (M), as below. *Tests first:* new type-cycle
+   shapes through list solving and initializers, pinned. *Gate:*
+   identical output; the three cycle guards and `forced` go.
+5. **One loop** (L), as below, plus per-module `end_aliases` and
+   `report_data_not_classes`. *Tests first:* the engine runs once; S7's
+   test macros; a REPL input and a cache round settle as before.
+6. **Compile-time evaluation from the loop** (L), unchanged below.
+
+Beside: dropping dead branches (typing spec, decision 5) before
+chunk 5; a parser speed pass after when-commas merges.
+
+### Open questions
+
+1. **L2's `@mayDowncastTo(false)` clause for branches.** Main joins
+   `Int` and `String` to `AnyValue` with no error at the `if`; a use
+   that needs more is the error. The typing spec's decision 2
+   (2026-12-10) also infers a unique least supertype even when it's
+   `AnyValue`. Drop the clause from L2 and T10 (recommended: when in
+   doubt, leave it out), or add it?
+2. **Chunk 2 waits for checked-results?** Recommended: yes, so the
+   unused-values walk is folded in once, not rebased.
+3. **S3's timing:** after the three branches above, as recommended, or
+   now, with each of them regenerating its goldens on merge?
+
+## Today, step by step (main `9672d646`)
 
 `run-temper` and `temper build` do the same for one library:
 
@@ -75,7 +257,7 @@ again for each literal that asks.
   partial interpretation, so macros see its value early (C6). No macros
   are written in Temper.
 
-### Lines per phase (temper-frontend/src on main)
+### Lines per phase (temper-frontend/src on main `9672d646`)
 
 | Part | Files | Lines |
 |---|---|---:|
@@ -278,7 +460,12 @@ Profiles (perf or similar) should confirm the hot spots first.
 - **Scope creep.** The issue pairs this with a general cleanup; keep
   each chunk to its theme, with the cleanup in its own changes.
 
-## Plan: six chunks, plus two beside
+## Plan: six chunks, plus two beside (2026-12-02)
+
+Chunk 1 (but S3) and the library cache are done; *Current steps*
+above supersede the order and sizes here, and
+[claude-first-pass-typing.md](claude-first-pass-typing.md) supersedes
+chunks 2 and 3.
 
 Each chunk: tests first (golden expectations written in advance),
 then code, then `libdiff.py`, the frontend tests, all backends'

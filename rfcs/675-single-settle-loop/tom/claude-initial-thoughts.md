@@ -3,6 +3,7 @@
 By Claude Code (Claude Opus 5.5), 2026-11-19, for
 [#675](https://github.com/temperlang/temper/issues/675). Suggestions
 only; nothing here is decided.
+Kept as history; the [plan](claude-plan.md) is current.
 
 ## Where tempest is
 

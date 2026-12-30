@@ -309,20 +309,21 @@ code into equivalent typed code for a backend.
 
 ## What changes from today
 
-"Today" is main unless noted; #697 is `instantiated-argument-checks`,
-164's branch `error-custom-kinds`.
+"Today" was main on 2026-12-10; #697 is `instantiated-argument-checks`,
+164's branch `error-custom-kinds` (#714). *Now* gives main `12cf4206a`
+(2026-12-29), where #697 has merged and #714 hasn't.
 
 | Today | Rule | Cost and risk |
 |---|---|---|
-| An unknown type passes every check; gaps are silent ("unknown is never an error", `docs/internals/detail/03-typing.md`) | T4 | Finding every hole; a test-build assertion first, then the error |
-| `is_subtype` may answer "can't tell", which passes (t1677: a class as `Console`) | T3 | Small; in progress on #697 |
-| Fold leniency: a nullable constant fits non-null; `as` on a foldable value doesn't fail; `is` judged by the folded literal; a division a fold might fix isn't reported | T2 | Removed on 164's branch (its S10); t1678 then needs nothing |
-| A null-valued name passes where non-null is wanted (t1669) | T7 | Fixed on #697 by a "folds to null" rule that T2 and T7 make unnecessary |
-| A nullable value fits `AnyValue` at every site (t1674); Rust panics on it | T7 | A few new errors in user code |
-| Operators and members on `AnyValue` or functions unchecked, then tmpl fails with no diagnostic (t1675) | T6, V2 | In progress on #697 |
-| Unjoined branches with nothing wanted are unknown, then backends stop (t1676) | T10 | Tom's L2 answer; small |
+| An unknown type passes every check; gaps are silent ("unknown is never an error", `docs/internals/detail/03-typing.md`) | T4 | Finding every hole; a test-build assertion first, then the error. *Now:* in a library with no other error, an untyped expression is an error (t1679); with errors, unknown still passes |
+| `is_subtype` may answer "can't tell", which passes (t1677: a class as `Console`) | T3 | *Now:* done (#697) |
+| Fold leniency: a nullable constant fits non-null; `as` on a foldable value doesn't fail; `is` judged by the folded literal; a division a fold might fix isn't reported | T2 | Removed on 164's branch (its S10); t1678 then needs nothing. *Now:* still on main, until #714 |
+| A null-valued name passes where non-null is wanted (t1669) | T7 | Fixed on #697 by a "folds to null" rule that T2 and T7 make unnecessary. *Now:* on main |
+| A nullable value fits `AnyValue` at every site (t1674); Rust panics on it | T7 | A few new errors in user code. *Now:* still open |
+| Operators and members on `AnyValue` or functions unchecked, then tmpl fails with no diagnostic (t1675) | T6, V2 | *Now:* done (#697) |
+| Unjoined branches with nothing wanted are unknown, then backends stop (t1676) | T10 | Tom's L2 answer; small. *Now:* an `AnyValue` join (#697); the `@mayDowncastTo(false)` clause isn't (plan, open question 1) |
 | A type parameter's bound read before it's set counts as `AnyValue` | T11 | Waits instead; may expose cycles |
-| Generic arguments unchecked beside function literals | T11 | Fixed on #697 |
+| Generic arguments unchecked beside function literals | T11 | *Now:* done (#697) |
 | The validator catches what typing missed | V1, V2 | Backstop tests, then fixes in typing |
 | `if (DEBUG)` with an error in the dead branch: branch dropped as recovery | T2 (errors stay) | Q5: the drop may be unneeded |
 | Float division of literals folded in tmpl | E5 | Q4: keep as a lowering or drop |
@@ -341,6 +342,12 @@ libraries need checking per step (libdiff); expected changes are few.
 
 Each step is its own change with its tests; none changes generated
 code for an error-free program.
+
+*Status, 2026-12-29:* step 1's guard is on main for error-free
+libraries, as the error itself (t1679), not an assertion; its
+validator backstop wasn't rechecked; step 2 waits on #714 and t1674;
+step 3's operators, members, and joins are done; step 4's subtype half
+is done, bounds not rechecked; steps 5 to 7 aren't started.
 
 1. **See the holes** (T4, V1). A test-build assertion that an
    error-free library leaves no expression unknown, and the validator
