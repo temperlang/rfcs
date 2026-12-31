@@ -20,8 +20,7 @@ Each rule names the tests it needs, and the
 brings it.
 
 **Status on main `12cf4206a` (2026-12-29).** True on main: S5 and C4;
-L2 for `if` and `orelse` (an `AnyValue` join), but not its
-`@mayDowncastTo(false)` clause (plan, open question 1); L1 only in an
+L2 for `if` and `orelse` (an `AnyValue` join); L1 only in an
 unannotated `let`. The rest isn't started. Details:
 [plan, "Status on main"](claude-plan.md#status-on-main-2026-12-29).
 
@@ -46,33 +45,29 @@ each library once (the library cache) is done.
 
 ### Language: what users see
 
-- **L1. Every value has a wanted type, or visibly none.** Typing knows,
-  at every expression, the type its place wants: a declared type, a
-  parameter (with explicit type arguments applied), a result, a field,
-  an element of a wanted list, a branch of a wanted value, or nothing
-  (a string template's hole, an operand of `==`, a statement, an
-  unannotated `let`). A function literal or a function reference whose
-  place wants no function type is an error that suggests a type,
-  wherever it is, not only in an unannotated `let` as today. Where the
-  place is unknown because of another error (an undeclared callee),
-  nothing more is reported. *Tests:* the literal and the reference in
-  each "nothing wanted" position (list without a wanted type, string
-  hole, `==`, unannotated `let`, statement); `ls.map<String> { … }` and
-  a call with named arguments typed from their wants; an undeclared
-  callee's literal argument gives one error, not two.
-- **L2. A branching value with nothing wanted has its branches' common
-  type.** An `if`, `when`, `orelse`, or `catch` value whose branches
-  share no narrower type, used where nothing is wanted, is their least
-  common supertype (`Animal` for a `Dog` and a `Cat`; with `?` if a
-  branch may be null), as generic calls already join their bindings.
-  If that supertype is above a `@mayDowncastTo(false)` type (`Int32`,
-  `String`, `List`, and the other final builtins), so no `is` or `as`
-  could recover a branch from it, it's an error asking for a declared
-  type, the same rule and message as a generic call's join. *Tests:* `let x =
-  if (c) { dog } else { cat }` then `x is Dog`, built and run on all
-  backends; `"${if (c) { 1 } else { "a" }}"` and `"${f() orelse
-  "none"}"` with `f(): Int throws Bubble`, each the error; the same
-  with a declared type, accepted.
+- **L1 (`wanted-or-none`). Every value has a wanted type, or visibly
+  none.** Typing knows, at every expression, the type its place wants: a
+  declared type, a parameter (with explicit type arguments applied), a
+  result, a field, an element of a wanted list, a branch of a wanted
+  value, or nothing (a string template's hole, an operand of `==`, a
+  statement, an unannotated `let`). A function literal or a function
+  reference whose place wants no function type is an error that suggests
+  a type, wherever it is, not only in an unannotated `let` as today.
+  Where the place is unknown because of another error (an undeclared
+  callee), nothing more is reported. *Tests:* the literal and the
+  reference in each "nothing wanted" position (list without a wanted
+  type, string hole, `==`, unannotated `let`, statement);
+  `ls.map<String> { … }` and a call with named arguments typed from
+  their wants; an undeclared callee's literal argument gives one error,
+  not two.
+- **L2 (`branches-join`). A branching value with nothing wanted has its
+  branches' common type.** An `if`, `when`, `orelse`, or `catch` value
+  whose branches share no narrower type, used where nothing is wanted,
+  is their least common supertype (`Animal` for a `Dog` and a `Cat`;
+  with `?` if a branch may be null), as generic calls already join their
+  bindings. *Tests:* `let x = if (c) { dog } else { cat }` then `x is
+  Dog`, built and run on all backends; `let y = if (c) { 1 } else { "a"
+  }` an `AnyValue`.
 - **L3. Evaluation never changes typing.** Typing reads only static
   types and syntactic constants (a literal, or a `let` of one, as the
   dead-branch and division checks read them today); compile-time
@@ -80,12 +75,12 @@ each library once (the library cache) is done.
   So `take(find("one"))` stays an error even where the compiler could
   run `find`. *Tests:* that case, with `find`'s result `Int?`; an `if`
   whose condition calls a constant function isn't folded for typing.
-- **L4. Nothing else changes.** Every program accepted today is
-  accepted, every error reported today is reported, and generated code
-  is identical, except where L1, L2, and C6 say otherwise and for the
-  order of diagnostics (S3). *Tests:* every settle case, golden, and
-  functional test unchanged but for those; the showcase libraries'
-  output identical.
+- **L4 (`nothing-else-changes`). Nothing else changes.** Every program
+  accepted today is accepted, every error reported today is reported,
+  and generated code is identical, except where L1, L2, and C6 say
+  otherwise and for the order of diagnostics (S3). *Tests:* every settle
+  case, golden, and functional test unchanged but for those; the
+  showcase libraries' output identical.
 - **L5. A hidden receiver leaves bare words lexical** (once RFC 660
   lands; *pending AQ5*). In a block with an implicit receiver, a bare
   word resolves against the receiver's members once the receiver's type
@@ -98,66 +93,68 @@ each library once (the library cache) is done.
 
 ### Settling: how the compiler behaves
 
-- **S1. One loop.** One run of the scheduler settles a library:
-  reading blocks, resolving names, expanding macros, inheriting,
-  typing declarations, and checking each unit. A *unit* is a top-level
-  statement, a class member, or a function body with everything nested
-  in it. A unit is typed and checked once it has expanded, while other
-  units may still be expanding. After the loop, only what needs whole
-  modules remains: module order, top-level order, contextual
-  autoescaping, and code generation. *Tests:* the engine runs once per
-  settle (a unit test on `settle`); a macro test that waits on a type
-  while a later block is still unread; the REPL's growing sessions and
-  the language server settle as before.
-- **S2. Each expression is typed once, top-down.** A unit's typing is
-  one walk that passes each expression the type its place wants and
-  gets back its type, recording the type and, for a call, what it
-  calls, and reporting a mismatch at the site, deeper errors first.
-  No later pass types expressions again, and no table of parents is
-  needed. Object literals are decided in that walk. *Tests:*
+- **S1 (`one-loop`). One loop.** One run of the scheduler settles a
+  library: reading blocks, resolving names, expanding macros,
+  inheriting, typing declarations, and checking each unit. A *unit* is a
+  top-level statement, a class member, or a function body with
+  everything nested in it. A unit is typed and checked once it has
+  expanded, while other units may still be expanding. After the loop,
+  only what needs whole modules remains: module order, top-level order,
+  contextual autoescaping, and code generation. *Tests:* the engine runs
+  once per settle (a unit test on `settle`); a macro test that waits on
+  a type while a later block is still unread; the REPL's growing
+  sessions and the language server settle as before.
+- **S2 (`typed-once`). Each expression is typed once, top-down.** A
+  unit's typing is one walk that passes each expression the type its
+  place wants and gets back its type, recording the type and, for a
+  call, what it calls, and reporting a mismatch at the site, deeper
+  errors first. No later pass types expressions again, and no table of
+  parents is needed. Object literals are decided in that walk. *Tests:*
   `run-temper --untyped` counts no worse on std, the functional tests,
   and the showcase libraries; the existing types, flow, and class-types
   cases unchanged.
-- **S3. Diagnostics come out in a fixed order** that doesn't depend on
-  scheduling: by file, then by position, deeper first. *Tests:* the
-  fuzzer's "same output twice"; a case with expansion and type errors
-  interleaved in one file.
-- **S4. Keep on trucking, errors or nothing.** An error in one unit
-  never stops another from expanding, typing, or checking; a stuck item
-  is still forced, earliest first, and gives an error node or an
-  unknown type; code is generated past errors, an error failing where
-  it's reached. Running out of steps names the item it stopped at, and
-  the units that expanded are still typed and checked. There are no
-  warnings: each rule here gives an error or nothing. *Tests:* a unit
-  with an error beside a clean one that still checks and runs; a
-  runaway macro whose library still reports its type errors elsewhere.
-- **S5. Recovery costs stay linear.** Forcing a stuck item costs no more
-  than finding the earliest waiting item, so error-heavy input settles
-  in time roughly linear in its size. *Tests:* a "type cycles" shape
-  (`let aN = bN; let bN = aN;` repeated) added to the linear-growth
-  test.
-- **S6. Facts are only added.** A resolved name, a declaration's type,
-  and a decided object literal never change; reading a declaration's
-  type or signature before its unit has expanded waits for it. The debug
-  check that no step reads a node a later step rewrites covers typing
-  too. *Tests:* the fuzzer, in debug, on every settle and grammar case.
-- **S7. Macros may ask for facts and wait.** A macro may ask for a
-  declaration's type or signature (and, with RFC 660, a receiver's
-  members); it waits until that's known while other work goes on. If it
-  can't become known (an error or a cycle), the macro gets "unknown",
-  as a forced item does (S4), and reports its own error or nothing.
-  *Tests:* a test macro (test builds only) that reads the type of a
-  declaration later in the file; the same macro reading an erroneous
-  declaration's type gives only that declaration's error.
-- **S8. A cycle is an error, never a hang.** When facts depend on each
-  other in a true cycle, settling ends it with an answer per kind of
-  fact. A type in a cycle is unknown, with an error at the cycle's
-  earliest member by position. Purity and effective `@imu` (C5) are
-  assumed within the cycle, and each member is still checked under that
-  assumption (*pending AQ3*). *Tests:* the existing type-cycle cases
-  unchanged; a type cycle a macro asks into (S7); two mutually
-  recursive pure functions inferred pure, and the same pair with one
-  `print` inferred impure.
+- **S3 (`sorted-diagnostics`). Diagnostics come out in a fixed order**
+  that doesn't depend on scheduling: by file, then by position, deeper
+  first. *Tests:* the fuzzer's "same output twice"; a case with
+  expansion and type errors interleaved in one file.
+- **S4 (`keep-on-trucking`). Keep on trucking, errors or nothing.** An
+  error in one unit never stops another from expanding, typing, or
+  checking; a stuck item is still forced, earliest first, and gives an
+  error node or an unknown type; code is generated past errors, an error
+  failing where it's reached. Running out of steps names the item it
+  stopped at, and the units that expanded are still typed and checked.
+  There are no warnings: each rule here gives an error or nothing.
+  *Tests:* a unit with an error beside a clean one that still checks and
+  runs; a runaway macro whose library still reports its type errors
+  elsewhere.
+- **S5 (`linear-recovery`). Recovery costs stay linear.** Forcing a
+  stuck item costs no more than finding the earliest waiting item, so
+  error-heavy input settles in time roughly linear in its size. *Tests:*
+  a "type cycles" shape (`let aN = bN; let bN = aN;` repeated) added to
+  the linear-growth test.
+- **S6 (`facts-only-added`). Facts are only added.** A resolved name, a
+  declaration's type, and a decided object literal never change; reading
+  a declaration's type or signature before its unit has expanded waits
+  for it. The debug check that no step reads a node a later step
+  rewrites covers typing too. *Tests:* the fuzzer, in debug, on every
+  settle and grammar case.
+- **S7 (`macros-wait`). Macros may ask for facts and wait.** A macro may
+  ask for a declaration's type or signature (and, with RFC 660, a
+  receiver's members); it waits until that's known while other work goes
+  on. If it can't become known (an error or a cycle), the macro gets
+  "unknown", as a forced item does (S4), and reports its own error or
+  nothing. *Tests:* a test macro (test builds only) that reads the type
+  of a declaration later in the file; the same macro reading an
+  erroneous declaration's type gives only that declaration's error.
+- **S8 (`cycle-is-error`). A cycle is an error, never a hang.** When
+  facts depend on each other in a true cycle, settling ends it with an
+  answer per kind of fact. A type in a cycle is unknown, with an error
+  at the cycle's earliest member by position. Purity and effective
+  `@imu` (C5) are assumed within the cycle, and each member is still
+  checked under that assumption (*pending AQ3*). *Tests:* the existing
+  type-cycle cases unchanged; a type cycle a macro asks into (S7); two
+  mutually recursive pure functions inferred pure, and the same pair
+  with one `print` inferred impure.
 
 ### Compile-time evaluation
 
@@ -258,9 +255,7 @@ each library once (the library cache) is done.
    value available to macros early. (In the rules: values are available
    to macros and other compile-time uses, C1 and C6; they replace code
    only under C3.)
-2. **Common supertype,** unless a branch's type is
-   `@mayDowncastTo(false)`, where the join would lose what can't be
-   recovered: then an error asking for a declared type.
+2. **Common supertype.**
 3. **Diagnostics sorted by position:** yes.
 4. **`doPure`:** match Kotlin Temper, which evaluates it at compile
    time for macros and keeps its code for run time (C6).

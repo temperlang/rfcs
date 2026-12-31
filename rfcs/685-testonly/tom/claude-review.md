@@ -1,22 +1,22 @@
 By Claude Code (Claude Opus 5.5), 2026-12-07, for Tom.
 
-# Review of the `@testonly` draft
+# Review of the `@testOnly` draft
 
-**What changed:** Mike drafted the whole RFC: a `@testonly("why")`
+**What changed:** Mike drafted the whole RFC: a `@testOnly("why")`
 decoration, a check after reachability that errors on production uses
-with a chain back to a root, `@testonly` imports and members, and TODOs
+with a chain back to a root, `@testOnly` imports and members, and TODOs
 for test dependencies and a `--prod` build. He also added the RFC to
 `summary/2-Dec-2026.md`.
 
 ## Points, most important first
 
 1. **The init-statement example clashes with RFC 666.**
-   `@testonly let prng = new PrngForTest(42);` (README.md:235) is a
+   `@testOnly let prng = new PrngForTest(42);` (README.md:235) is a
    top-level value of a mutable type, which 666 makes an error outside
-   the REPL. Either 666 exempts `@testonly` top-levels (they never run
+   the REPL. Either 666 exempts `@testOnly` top-levels (they never run
    in production), or the example becomes a function. The open issue at
    line 389 could be decided by that.
-2. **Exported `@testonly` code still ships to host users.** It's a
+2. **Exported `@testOnly` code still ships to host users.** It's a
    library root, so every backend emits it in production output, where
    host code can call the fixed-seed PRNG freely. The check covers only
    Temper callers. Cheap host-side marks would help: Rust
@@ -29,16 +29,17 @@ for test dependencies and a `--prod` build. He also added the RFC to
    goes into the test output (Python's, JS's, and Lua's tests files,
    Java's and C#'s test classes, Rust's `#[cfg(test)]`; C++ unchecked),
    and a build without tests leaves it out. So a non-exported helper
-   that only tests use needs no `@testonly`. The gap is exported
-   helpers: they're library roots, so they ship. `@testonly` on one
+   that only tests use needs no `@testOnly`. The gap is exported
+   helpers: they're library roots, so they ship. `@testOnly` on one
    could simply move it into the test partition. What's left to settle
    is helpers meant for *other* libraries' tests, which need a home
    users opt into: a Maven test-jar, a Rust feature, npm
    `devDependencies`, and so on per backend.
 3. **Spelling.** Core's decorators are camelCase (`@keepTest`,
    `@mayDowncastTo`, `@partialImu`), so `@testOnly` would match.
+   (Decided: `@testOnly`, Tom, 2026-12-31.)
 4. **A lighter v1.** The core check on top-level declarations is small
-   and clearly useful. `@testonly` imports and members add a frontend
+   and clearly useful. `@testOnly` imports and members add a frontend
    side channel and an override rule (line 228). Imports could wait for
    RFC 679's test dependencies, which would cover them without marks
    (line 319). When in doubt, leave it out.
@@ -61,12 +62,12 @@ twice). The row's *Importance* cell is empty.
 Keeping it a check that never changes what's emitted is the right call:
 output is the same on all seven backends, and a mistake can't silently
 drop code. The parent-link chain in errors is cheap and answers "why is
-this production code?", and the `@keep`/`@keepTest`/`@testonly` table is
+this production code?", and the `@keep`/`@keepTest`/`@testOnly` table is
 clear.
 
 ## Questions for Mike
 
-- Should 666 exempt `@testonly` top-levels?
-- Should exported `@testonly` declarations be marked or hidden in host
+- Should 666 exempt `@testOnly` top-levels?
+- Should exported `@testOnly` declarations be marked or hidden in host
   output, or left to `--prod`?
 - Ship members and imports in v1, or the core check first?

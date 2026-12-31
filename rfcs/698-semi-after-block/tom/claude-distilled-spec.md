@@ -209,7 +209,13 @@ alone decides what it means.
   ends an arm. An arm's alternatives are joined by the word `or`, so
   `1 or 2 or 3 -> "few"` is one arm with three alternatives, and `is A
   or is B -> …` and `0 or is C -> …` work too. A trailing `,` is
-  allowed; a `,` right before `->` (`1 or 2, -> b`) isn't.
+  allowed; a `,` right before `->` (`1 or 2, -> b`) isn't. A missing
+  alternative after `or` (`1 or -> a`, `1 or or 2 -> a`) is "Expected
+  an alternative after `or`", and the alternatives before it stay the
+  arm's. An arm with none before its `->`, as after a `,` that ends it
+  (`1 or 2, -> b`) or first in the body (`-> b`), is "Expected an
+  alternative before `->`", and the items before it are its
+  alternatives.
 
   ```temper
   let name = when (k) {
@@ -418,7 +424,27 @@ mark could take it inverted.
     precedences depending on where it stands.
   - **`||`:** closer in precedence, but it's a Boolean operator on
     values, so `is A || is B` and `1 || 2` would read as logic, not
-    alternatives.
+    alternatives. Mike suggested (2026-12-31) taking a top-level `||`
+    in an arm's patterns as alternatives, with a Boolean `||` there in
+    parentheses. Its precedence works against `is`, `==`, `in`, `as`,
+    and `!` (`is A || is B`, `a == b || c in d` split as wanted), but:
+    - **A Boolean subject silently changes meaning.** Today `when
+      (flag) { a || b -> … }` compares `flag` with `a || b`; with the
+      overload it matches when `flag` is `a` or `b`. Same code, no
+      error. (Other subjects are type errors today, so they'd break
+      loudly.)
+    - **`case` takes the whole `||`:** `case f(1) || 2` is `case (f(1)
+      || 2)`, one pattern, unless `case` binds more tightly or its
+      patterns split on `||` (and `case` patterns aren't supported
+      yet, t2600).
+    - **Some `||`s aren't top level:** `orelse` and `??` bind more
+      loosely, so `a orelse b || c` is `a orelse (b || c)` and `x ?? y
+      || z` is `x ?? (y || z)`; whether the `||` joins alternatives
+      depends on what's around it.
+    - **Every Boolean `||` in a pattern** needs parentheses, a rule
+      readers must remember, where `or` can't be mistaken for logic.
+
+    So `or` stays (t2581).
 - **Assignment arms (R13):** an exception to R3 for arm bodies would
   make `x = 1` the one assignment statement with no `;`; `do { x = 1;
   }` keeps R3 whole, and the corpus has 5 such arms.
@@ -573,6 +599,9 @@ mark could take it inverted.
     experiments inferring purity could run during implementation.
   - **To try:** build the tours and host tests with marks under strict
     settings, behind a backend option, off by default, with beta users.
+- **Top-level `||` instead of `or`** (Mike, 2026-12-31): see "Other
+  separators considered" for its risks; `or` stays unless they're
+  answered (t2581).
 - **A dropped `await`** should count as a call for R8, as `new` does
   (t2319).
 - **`_` in patterns:** a parameter that binds nothing (`{ _ => … }`)
@@ -601,7 +630,7 @@ start of the name before it.
 | `may-ignore-result` | "core marks ListBuilder.removeLast and splice, and MapBuilder.remove, @mayIgnoreResult" (`builtins.cases`) and "std marks Queue.removeFirst @mayIgnoreResult" (`settle-std/collections.cases`), a marked method and function in `types.cases`, and testkit `classes` and `modules`; "a marked trailing-block call as a statement", "@mayIgnoreResult marks a short-form fun interface's apply, and only functions with results", "an override inherits @mayIgnoreResult, and can't remove it", "an override may add @mayIgnoreResult, and one marked method is enough", "a call through a marked fun interface may be dropped" |
 | `underscore-drops` | "`_ = x` parses as an assignment to the name `_`, which settling makes a drop" (`parse/edge-cases.cases`); "`_ = x` drops x's value", "`_` is no name: reading it, declaring it, or compound assignment to it is an error", "`_ = e` is Void wherever it stands, in parentheses too"; the `names/core-shadows` funtest keeps a module's own `ignore`; "`ignore` isn't declared", "`_ = e` checks all of e: its type errors, undeclared names, and failures it doesn't handle", "`_ = e` drops only e's own value: what e drops inside is still checked", and, of a string template or a `?.` call, in "`_ = x` drops x's value" (`accepted_cases_validate_in_tmpl` checks its tmpl) |
 | `void-is-no-value` | "`_ = v()` for a Void v is an error", "`_ = apply { 1 }` drops a generic value", "a block lambda's Void body where a value is wanted", "Void is never a value", "a loop with no exit never completes, so it may end a body that wants a value, but a loop that ends gives Void (t2425)" |
-| `when-arm-commas` | "when arms separated by commas, with a trailing comma", "when alternatives joined by or: values, is types, mixed, and else", "or binds more loosely than any operator in a when arm's patterns", "when alternatives over lines, with or starting or ending a line", "or outside a when arm's patterns is an error, lifting as its left operand", "a bare or as a name is an error that suggests nym`or`, and lifts as the name", "a bare or as a name after an operator that needs an operand is the same error", "nym`or` is a name anywhere: arguments, parameters, members, lets, and after operators", "else among a when arm's alternatives is an error, and lifts as else", "a case pattern as a when arm's alternative, before or after or", "a comma between when alternatives is an error that suggests or, and the arm parses", "a when arm's body ends at a comma, after return, throw, and yield too", "return, throw, or yield before a comma is an error", "a semicolon between when arms is an error, and both arms parse", "a trailing semicolon after the last when arm is an error", "a missing comma between when arms on one line, and after a close brace that ends a line", "a missing comma after a block body on the same line, before else or a pattern", "a missing comma before else or an is pattern", "a comma before a when arm's arrow doesn't parse", "a given guard in a when arm is an error", "when arms outside a when body are an error", "an arm body that doesn't parse is an error alone, and the arms around it parse", "comments between when arms", "a when nested in an arm, and a when in a string hole"; in `parse/edge-cases.cases`, "`[a -> b, c -> d]` is two arrows"; in `settle/macros.cases`, "a trailing pattern with no arrow is a missing case value" and "else among a when arm's alternatives is one error, and the arm keeps its others"; in `to_tmpl.rs`, `dropped_results_and_else_alternatives_translate`; in `settle/types.cases`, "a dropped when with or alternatives: one unused value per arm body, none for its patterns"; the existing "match" case, and `whenBlock`, `caseKeywordWhenCases`, and `whenCaseBreaks` (`ast/kotlin-build-tree-tests.cases`) and `whenBlock`, `whenCurlyIs`, and `caseInArrow` (`parse/kotlin-parse-tests.cases`), rewritten with commas and `or`; in `fmt/lists.cases`, "a `when` body's arms follow the list rules: a trailing comma puts one arm per line, a line break after the `{` and none puts them together", "`when` arms with block bodies follow the list rules too, `},` ending an arm", "comments between or after `when` arms keep its line breaks, as in lists", "a nested `when` over lines in an arm indents under its arm", "a `when` arm's alternatives stay on its line, and lines starting or ending with `or` indent under the arm", "`or` gets a space on each side", and "a comment between a `when` arm's alternatives stays with them"; testkit and funtest programs keep their output |
+| `when-arm-commas` | "when arms separated by commas, with a trailing comma", "when alternatives joined by or: values, is types, mixed, and else", "or binds more loosely than any operator in a when arm's patterns", "when alternatives over lines, with or starting or ending a line", "or outside a when arm's patterns is an error, lifting as its left operand", "a bare or as a name is an error that suggests nym`or`, and lifts as the name", "a bare or as a name after an operator that needs an operand is the same error", "nym`or` is a name anywhere: arguments, parameters, members, lets, and after operators", "nym`or` names labels, properties, imports, class members, and declarations, where a bare or is the error", "else among a when arm's alternatives is an error, and lifts as else", "a case pattern as a when arm's alternative, before or after or", "a comma between when alternatives is an error that suggests or, and the arm parses", "a when arm's body ends at a comma, after return, throw, and yield too", "return, throw, or yield before a comma is an error", "a semicolon between when arms is an error, and both arms parse", "a trailing semicolon after the last when arm is an error", "a missing comma between when arms on one line, and after a close brace that ends a line", "a missing comma after a block body on the same line, before else or a pattern", "a missing comma before else or an is pattern", "a comma before a when arm's arrow doesn't parse", "a broken or between a when arm's alternatives expects an alternative after it, and the arm keeps those before it", "a given guard in a when arm is an error", "when arms outside a when body are an error", "an arm body that doesn't parse is an error alone, and the arms around it parse", "comments between when arms", "a when nested in an arm, and a when in a string hole"; in `parse/edge-cases.cases`, "`[a -> b, c -> d]` is two arrows"; in `settle/macros.cases`, "a trailing pattern with no arrow is a missing case value" and "else among a when arm's alternatives is one error, and the arm keeps its others", and "an arm with no alternatives is one error, and a comma before its arrow leaves it those before"; in `to_tmpl.rs`, `dropped_results_and_else_alternatives_translate`; in `settle/types.cases`, "a dropped when with or alternatives: one unused value per arm body, none for its patterns"; the existing "match" case, and `whenBlock`, `caseKeywordWhenCases`, and `whenCaseBreaks` (`ast/kotlin-build-tree-tests.cases`) and `whenBlock`, `whenCurlyIs`, and `caseInArrow` (`parse/kotlin-parse-tests.cases`), rewritten with commas and `or`; in `fmt/lists.cases`, "a `when` body's arms follow the list rules: a trailing comma puts one arm per line, a line break after the `{` and none puts them together", "`when` arms with block bodies follow the list rules too, `},` ending an arm", "comments between or after `when` arms keep its line breaks, as in lists", "a nested `when` over lines in an arm indents under its arm", "a `when` arm's alternatives stay on its line, and lines starting or ending with `or` indent under the arm", "`or` gets a space on each side", "nym`or` is a name to fmt: no spaces around it, and a line starting with it starts a statement", "a lone `when` arm, an empty `when`, a comment before the first arm, and a `when` as an argument follow the list rules too", and "a comment between a `when` arm's alternatives stays with them"; testkit and funtest programs keep their output |
 | `one-expression-arms` | "a second arrow in a when arm needs parentheses", "several arrows in a when arm are one error", "an assignment as a when arm's body is an error, but not in a do block", "more assignments as when arm bodies are errors"; in `settle/macros.cases`, "an assignment arm written as a do block"; in `settle/types.cases`, "a when arm's assignment is one error, at a loop body's tail or mid-body, and a do block makes it a statement" |
 | `no-empty-statements` | "two semicolons side by side: an extra `;` between statements, but not in for headers", "an extra semicolon before a first statement, after a last, or alone in a block", "a semicolon after a block statement ends it, and isn't extra", "an extra semicolon starting a code block, the prose before it kept, but none across blocks ending in one", "no extra semicolon error after a statement that doesn't parse, and a comment before an extra one stays", "comments around an extra semicolon group as they would without it", "two semicolons before metadata" (`module/metadata.cases`), and `blockOfNop`, `blockOfNopNop`, `generatedTest2`, `generatedTest3`, and `commentsDoNotCrossOverNopToOccupyResultPosition` (`ast/kotlin-build-tree-tests.cases`); in `fmt/`, "extra `;`s go: first in a block or module, or after another `;`", "an extra `;` with comments on its line goes, and the comments stay", and "extra `;`s go, and space between other `;`s stays as written"; in `to_tmpl.rs`, `an_empty_void_block_is_void` |
 

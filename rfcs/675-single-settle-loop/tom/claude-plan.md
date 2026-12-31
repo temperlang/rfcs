@@ -29,6 +29,9 @@ Suggestions only; nothing here is decided.
   stages are in [claude-first-pass-typing.md](claude-first-pass-typing.md),
   which supersedes "Current steps" 2 and 3 below, the typing half of
   step 5, and chunks 2 and 3 of the 2026-12-02 plan.
+- **Its follow-ups** (release check, start, finer roots, dead
+  branches, rule names, chunk sizes) are in that doc's own
+  [Decided](claude-first-pass-typing.md#decided-tom-2026-12-30) list.
 
 ## Status on main (2026-12-29)
 
@@ -48,7 +51,7 @@ Suggestions only; nothing here is decided.
   branch), as in Kotlin, and a use needing more is an error (settle
   `types.cases`, "if and orelse values whose branches have no common
   type are AnyValues"). Not done: L2's `@mayDowncastTo(false)` error for
-  branches (open question 1). Generic calls already have it
+  branches (dropped, 2026-12-29). Generic calls already have it
   (`joined_apart`).
 - **Typing holes closed** (#697): class against core nominal types
   decided (t1677), operators and members on `AnyValue` checked (t1675),
@@ -177,16 +180,9 @@ chunk 5; a parser speed pass after when-commas merges.
 
 ### Open questions
 
-1. **L2's `@mayDowncastTo(false)` clause for branches.** Main joins
-   `Int` and `String` to `AnyValue` with no error at the `if`; a use
-   that needs more is the error. The typing spec's decision 2
-   (2026-12-10) also infers a unique least supertype even when it's
-   `AnyValue`. Drop the clause from L2 and T10 (recommended: when in
-   doubt, leave it out), or add it?
-2. **Chunk 2 waits for checked-results?** Recommended: yes, so the
-   unused-values walk is folded in once, not rebased.
-3. **S3's timing:** after the three branches above, as recommended, or
-   now, with each of them regenerating its goldens on merge?
+The three here (L2's clause, chunk 2's wait, S3's timing) were
+answered 2026-12-29 (above). Open questions on typing in the first
+pass are in [claude-first-pass-typing.md](claude-first-pass-typing.md).
 
 ## Today, step by step (main `9672d646`)
 
